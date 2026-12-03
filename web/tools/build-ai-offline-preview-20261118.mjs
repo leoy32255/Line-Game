@@ -38,8 +38,8 @@ for (const name of ['vue.txt', 'mathjax.txt']) add(`legal/${name}`, await readFi
 add('offline-status.js', await readFile(path.join(templates, 'status.js.txt')));
 let index = files.get('index.html').toString('utf8');
 const originalMath = '<script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>';
-const mainTag = '<script type="module" src="./main.js?v=20261114-geometric-space-r1"></script>';
-if (index.split(originalMath).length !== 2 || index.split(mainTag).length !== 2 || index.split('</body>').length !== 2) throw new Error('Unexpected Web entry; review preview transformation.');
+const mainTag = index.match(/<script type="module" src="\.\/main\.js\?v=[^"]+"><\/script>/)?.[0];
+if (!mainTag || index.split(originalMath).length !== 2 || index.split(mainTag).length !== 2 || index.split('</body>').length !== 2) throw new Error('Unexpected Web entry; review preview transformation.');
 index = index.replace(originalMath, '<script defer src="./vendor/mathjax/es5/tex-chtml.js"></script>')
   .replace(mainTag, `<script src="./vendor/vue.global.prod.js"></script>\n    ${mainTag}`)
   .replace('</body>', '  <script src="./offline-status.js"></script>\n  </body>');

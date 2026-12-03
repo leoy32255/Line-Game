@@ -2900,6 +2900,31 @@ function buildGuideDisplayBlocks(blocks = []) {
   return result;
 }
 
+let guideMathReady;
+function loadGuideMath() {
+  if (guideMathReady) return guideMathReady;
+  if (globalThis.MathJax?.typesetPromise) return globalThis.MathJax.startup?.promise;
+  const source = document.querySelector("#guide-math-runtime")?.content.querySelector("script");
+  if (!source) return;
+
+  // The Web page and offline packages supply different script URLs in this template.
+  globalThis.MathJax.startup = { ...globalThis.MathJax.startup, typeset: false };
+  guideMathReady = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = source.getAttribute("src");
+    script.onload = () => resolve(globalThis.MathJax.startup.promise);
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("Guide MathJax script failed to load."));
+    };
+    document.head.appendChild(script);
+  }).catch(error => {
+    guideMathReady = undefined;
+    throw error;
+  });
+  return guideMathReady;
+}
+
 const GuideReaderModal = {
   name: "GuideReaderModal",
   components: {
@@ -3017,16 +3042,18 @@ const GuideReaderModal = {
       });
     });
 
-    const typesetGuideMath = () => {
-      nextTick?.(() => {
-        const reader = document.querySelector(".guide-reader");
-        if (reader && globalThis.MathJax?.typesetPromise) {
-          globalThis.MathJax.typesetClear?.([reader]);
-          globalThis.MathJax.typesetPromise([reader]).catch((error) => {
-            console.warn("Guide MathJax typeset failed:", error);
-          });
-        }
-      });
+    let typesetting = Promise.resolve();
+    const typesetGuideMath = async () => {
+      await nextTick();
+      const reader = readerElement.value;
+      if (!reader?.querySelector(".guide-block-math, .guide-inline-math")) return;
+      const blocks = displayBlocks.value;
+      typesetting = typesetting.then(async () => {
+        await loadGuideMath();
+        if (!reader.isConnected || blocks !== displayBlocks.value || !globalThis.MathJax?.typesetPromise) return;
+        globalThis.MathJax.typesetClear?.([reader]);
+        await globalThis.MathJax.typesetPromise([reader]);
+      }).catch(error => console.warn("Guide MathJax typeset failed:", error));
     };
 
     watch(() => [props.entry?.key, props.initialKey, props.language], (destination, previous) => {

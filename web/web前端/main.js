@@ -1,9 +1,4 @@
-const VUE_CDN_URLS = [
-  "https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js",
-  "https://unpkg.com/vue@3/dist/vue.global.prod.js",
-  "https://fastly.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js",
-];
-const APP_ASSET_VERSION = "20261114-geometric-space-r1";
+const APP_ASSET_VERSION = "20261203-home-startup-r1";
 
 // main.js 只做两件事：
 // 1. 确保浏览器拿到 Vue 运行时
@@ -54,74 +49,22 @@ function showBootError(message) {
   mountPoint.appendChild(section);
 }
 
-function loadScript(url) {
-  return new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    let settled = false;
-    const finish = (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      script.onload = null;
-      script.onerror = null;
-      if (error) {
-        script.remove();
-        reject(error);
-      } else resolve();
-    };
-    const timeout = setTimeout(() => finish(new Error(`Runtime loading timed out for ${url}`)), 8000);
-    try {
-      script.src = url;
-      script.async = true;
-      script.onload = () => finish();
-      script.onerror = () => finish(new Error(`Failed to load ${url}`));
-      document.head.appendChild(script);
-    } catch (error) {
-      finish(error);
-    }
-  });
-}
-
 async function ensureVueRuntime() {
-  // 运行时优先复用 window.Vue，失败时再按 CDN 列表兜底。
-  if (globalThis.Vue?.createApp) {
-    return globalThis.Vue;
+  if (!globalThis.Vue?.createApp) {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = new URL("./assets/vendor/vue-3.5.44.global.prod.js", import.meta.url).href;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error("Failed to load the local Vue runtime."));
+      document.head.appendChild(script);
+    });
   }
-
-  let lastError = null;
-  for (const url of VUE_CDN_URLS) {
-    try {
-      await loadScript(url);
-      if (globalThis.Vue?.createApp) {
-        return globalThis.Vue;
-      }
-    } catch (error) {
-      lastError = error;
-    }
-  }
-
-  throw lastError ?? new Error("Vue runtime could not be loaded from any CDN.");
+  if (!globalThis.Vue?.createApp) throw new Error("Vue runtime unavailable.");
+  return globalThis.Vue;
 }
 
-async function importAppModule() {
-  const candidates = [
-    new URL(`./OnlineApp.js?v=20261114-geometric-space-r1`, import.meta.url).href,
-    new URL("./OnlineApp.js?v=20261114-geometric-space-r1", import.meta.url).href,
-    `./OnlineApp.js?v=20261114-geometric-space-r1`,
-    "./OnlineApp.js?v=20261114-geometric-space-r1",
-  ];
-  let lastError = null;
-
-  for (const candidate of candidates) {
-    try {
-      return await import(candidate);
-    } catch (error) {
-      lastError = error;
-      console.warn(`TriAxis app import failed for ${candidate}:`, error);
-    }
-  }
-
-  throw lastError ?? new Error("OnlineApp.js could not be loaded from any candidate URL.");
+function importAppModule() {
+  return import("./OnlineApp.js?v=20261203-home-startup-r1");
 }
 
 async function installTopologyRuntime() {

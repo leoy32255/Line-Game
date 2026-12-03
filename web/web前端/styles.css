@@ -76,6 +76,12 @@ body::before {
   min-height: 100vh;
 }
 
+.boot-status {
+  padding: 2rem;
+  text-align: center;
+  color: var(--ink-soft);
+}
+
 .app-shell {
   position: relative;
   width: min(1280px, calc(100vw - 32px));
