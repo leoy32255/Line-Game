@@ -14,6 +14,7 @@ export default {
     language: { type: String, default: "zh" },
     texts: { type: Object, required: true },
     locked: { type: Boolean, default: false },
+    previewTarget: { type: String, default: "" },
     online: { type: Boolean, default: false },
   },
   emits: ["update", "start"],
@@ -31,7 +32,7 @@ export default {
       shuffle: "再随机一组", note: rootMode.value === RootMode.FIXED_DOUBLE
         ? "每位玩家开局有两个起点。与全部己方起点失去连线连接的棋子会被删除。圆环标记当前起点。"
         : "每位玩家开局有一个起点。与当前己方起点失去连线连接的棋子会被删除。圆环标记当前起点。",
-      pick: "先选玩家，再点下方棋盘设置起点。每个位置只能属于一位玩家。",
+      pick: "先选玩家，再点预览棋盘设置起点。每个位置只能属于一位玩家。",
       preview: "起点预览", occupied: "这个位置已有其他玩家的起点，请选另一个位置。",
       invalid: "坐标不在棋盘上，请重新选择。", column: "列（从 1 开始）", row: "行（从 1 开始）",
       apply: "设置坐标", position: "位置", ready: "开局将使用上方起点；修改在点击“开始对局”后生效。",
@@ -141,7 +142,7 @@ export default {
   },
   template: `
     <section class="starting-point-setup" aria-labelledby="starting-point-title">
-      <h3 id="starting-point-title" class="field-label">{{ copy.title }}</h3>
+      <h3 id="starting-point-title" class="field-label">{{ language === 'zh' ? '起点与玩法' : 'Starting points and modes' }}</h3>
       <p class="field-label">{{ copy.rootMode }}</p>
       <div class="starting-point-modes" role="group" :aria-label="copy.rootMode">
         <button v-for="item in rootModes" :key="item" type="button" class="board-choice-option"
@@ -169,6 +170,7 @@ export default {
             <span class="starting-point-coordinate">{{ side.roots.map(point => '(' + (point[0] + 1) + ', ' + (point[1] + 1) + ')').join(' · ') }}</span>
           </button>
         </div>
+        <Teleport :to="previewTarget || 'body'" :disabled="!previewTarget" defer>
         <div class="starting-point-preview-scroll">
           <svg class="starting-point-preview" :style="{ minWidth: preview.minWidth + 'px' }"
             :viewBox="'0 0 640 ' + preview.height" role="group" :aria-label="mode === 'custom' ? copy.preview + ' · ' + copy.pick : copy.preview">
@@ -185,6 +187,7 @@ export default {
             </g>
           </svg>
         </div>
+        </Teleport>
         <div v-if="mode === 'custom' && rootMode === 'classic'" class="starting-point-coordinate-form">
           <label for="starting-column">{{ copy.column }}<input id="starting-column" class="input-field" type="number" min="1" :max="boardShape === 'hexagon' ? 2 * gridSize - 1 : gridSize" v-model="column" :disabled="locked" /></label>
           <label for="starting-row">{{ copy.row }}<input id="starting-row" class="input-field" type="number" min="1" :max="boardShape === 'hexagon' ? 2 * gridSize - 1 : gridSize" v-model="row" :disabled="locked" /></label>
@@ -192,7 +195,7 @@ export default {
         </div>
         <p v-if="error" class="starting-point-error" role="alert">{{ error }}</p>
       </template>
-      <button v-if="!online" type="button" class="action-button action-button-primary starting-point-start" :disabled="locked" @click="$emit('start')">{{ texts.localStart }}</button>
+      <button v-if="!online && !previewTarget" type="button" class="action-button action-button-primary starting-point-start" :disabled="locked" @click="$emit('start')">{{ texts.localStart }}</button>
     </section>
   `,
 };

@@ -16,6 +16,7 @@ export default {
     boardShape: { type: String, required: true },
     gridSize: { type: Number, default: 7 },
     startPlayer: { type: String, required: true },
+    showStartAction: { type: Boolean, default: true },
     showStarter: { type: Boolean, default: true },
     initialPositions: { type: Object, default: null },
     locked: { type: Boolean, default: false },
@@ -56,7 +57,7 @@ export default {
         return player?.choice ?? "—";
       },
       sides: globalThis.Vue.computed(() => {
-        const players = props.online ? normalizeRoomPlayerSetup(props, props.players)
+        const players = props.online ? normalizeRoomPlayerSetup(props, props.boardShape === 'custom' ? null : props.players)
           : normalizeLocalPlayers(props.players, props.playerCount, props.boardShape);
         return PLAYER_ORDER.slice(0, props.playerCount).map(color => ({
           color, accent: PLAYER_PALETTE[color].accent, name: playerLabel(color, props.language), ...players[color],
@@ -95,7 +96,7 @@ export default {
           <p v-else-if="playerCount <= 6 && boardShape === 'hexagon'" class="help-copy local-seat-label">{{ texts.hexVertex(side.vertex) }}</p>
           <p v-else-if="playerCount <= 6 && side.midpoint > 0" class="help-copy local-seat-label">{{ texts.triangleMidpoint(side.midpoint) }}</p>
           <label class="field-label" :for="'local-player-' + side.color">{{ texts.localController }}</label>
-          <select :id="'local-player-' + side.color" class="input-field local-player-select" :value="choiceAvailable(side.choice) ? side.choice : ''" :disabled="locked" :title="side.choice === 'human' ? texts.localHumanDescription : texts.aiModelDescriptions[side.choice]" @change="$emit('update-player', { color: side.color, patch: { choice: $event.target.value } })">
+          <select :id="'local-player-' + side.color" class="input-field local-player-select" :value="choiceAvailable(side.choice) ? side.choice : ''" :disabled="locked || (online && boardShape === 'custom')" :title="side.choice === 'human' ? texts.localHumanDescription : texts.aiModelDescriptions[side.choice]" @change="$emit('update-player', { color: side.color, patch: { choice: $event.target.value } })">
             <option v-if="!choiceAvailable(side.choice)" value="" disabled>{{ texts.localLabCurrentSelection }}</option>
             <option v-for="choice in choices" :key="choice" :value="choice">{{ choiceLabel(choice) }}</option>
           </select>
@@ -130,7 +131,7 @@ export default {
         <p v-if="selectedLabModel" class="help-copy">{{ texts.aiModelDescriptions[selectedLabModel.choice] }}</p>
         <p class="help-copy">{{ texts.localLabExperimental }}</p>
       </details>
-      <div v-if="boardShape === 'custom'" class="topology-ai-scope">
+      <div v-if="!online && boardShape === 'custom'" class="topology-ai-scope">
         <p class="help-copy">{{ language === 'zh' ? '练习模式 · 棋力未评测' : 'Practice mode · Strength untested' }}</p>
         <button type="button" class="text-button" @click="$emit('open-topology-guide')">{{ language === 'zh' ? 'AI 榜与适用范围' : 'AI ladder and eligibility' }}</button>
       </div>
@@ -148,8 +149,9 @@ export default {
         </div>
         <slot name="contribution" />
       </div>
-      <button v-if="boardShape === 'custom'" type="button" class="action-button action-button-primary local-topology-start" :disabled="locked" @click="$emit('start')">{{ started ? texts.localStartNew : texts.localStart }}</button>
-      <p v-if="online" class="help-copy">{{ language === 'zh' ? '创建人占用第一个真人席位，其他真人席位等待好友加入；其余席位按所选 AI 配置补位。' : 'The creator takes the first human seat. Friends join the other human seats; AI fills each configured AI seat.' }}</p>
+      <button v-if="showStartAction && !online && boardShape === 'custom'" type="button" class="action-button action-button-primary local-topology-start" :disabled="locked" @click="$emit('start')">{{ started ? texts.localStartNew : texts.localStart }}</button>
+      <p v-if="online && boardShape === 'custom'" class="help-copy">{{ language === 'zh' ? '拓扑房间仅支持真人席位。' : 'Topology rooms use human seats only.' }}</p>
+      <p v-else-if="online" class="help-copy">{{ language === 'zh' ? '创建人占用第一个真人席位，其他真人席位等待好友加入；其余席位按所选 AI 配置补位。' : 'The creator takes the first human seat. Friends join the other human seats; AI fills each configured AI seat.' }}</p>
       <p v-else class="help-copy" role="status">{{ pending ? texts.localPendingSettings : texts.localAppliedSettings }}</p>
     </div>
   `,

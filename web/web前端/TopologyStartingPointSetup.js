@@ -62,6 +62,7 @@ export function topologyStartCopies(compiled, playerCount) {
 export default {
   name: "TopologyStartingPointSetup",
   props: {
+    previewTarget: { type: String, default: "" },
     definition: { type: Object, required: true },
     playerCount: { type: Number, required: true },
     language: { type: String, default: "zh" },
@@ -105,12 +106,14 @@ export default {
         <button v-for="player in players" :key="player" type="button" class="language-button" :class="{ 'is-active': active === player }" :disabled="locked" :aria-pressed="active === player" @click="active = player"><span :style="{ color: colorFor(player) }">●</span> {{ labelFor(player) }}</button>
       </div>
       <button type="button" class="action-button action-button-secondary" :disabled="locked || !active" :title="!active ? (language === 'zh' ? '先选择玩家' : 'Select a player first') : ''" @click="$emit('change', { mode: 'append-random', player: active })">{{ language === 'zh' ? '添加随机起点' : 'Add random start' }}</button>
+      <Teleport :to="previewTarget || 'body'" :disabled="!previewTarget" defer>
       <svg viewBox="0 0 400 280" class="topology-start-map" role="group" :aria-label="language === 'zh' ? '选择玩家后点击棋位添加或移除起点，每方一至六个；接缝副本代表同一棋位' : 'Select a player, then click points to add or remove one to six starts; seam copies represent the same point'">
         <defs><marker id="topology-start-arrow" markerWidth="5" markerHeight="5" refX="4" refY="2.5" orient="auto"><path d="M0,0 L5,2.5 L0,5 Z" fill="#374151" /></marker></defs>
         <line v-for="edge in geometry.edges" :key="edge.key" :x1="edge.a[0]" :y1="edge.a[1]" :x2="edge.b[0]" :y2="edge.b[1]" :stroke="edge.seam === undefined ? (edge.boundary ? '#64748b' : '#cbd5e1') : COLORS[edge.seam % COLORS.length]" :stroke-width="edge.seam === undefined ? (edge.boundary ? 2 : 1) : 2.5" :stroke-dasharray="edge.seam === undefined ? null : '4 2'" :marker-end="edge.seam === undefined ? null : 'url(#topology-start-arrow)'" />
-        <g v-for="point in copies" :key="point.sourceVertexId" @click="toggle(point.canonicalVertexId)" @keydown.enter.prevent="toggle(point.canonicalVertexId)" @keydown.space.prevent="toggle(point.canonicalVertexId)" tabindex="0" role="button" :aria-label="point.canonicalVertexId">
+        <g v-for="point in copies" :key="point.sourceVertexId" @click="toggle(point.canonicalVertexId)" @keydown.enter.prevent="toggle(point.canonicalVertexId)" @keydown.space.prevent="toggle(point.canonicalVertexId)" :tabindex="active && !locked ? 0 : -1" :role="active && !locked ? 'button' : 'img'" :aria-label="point.canonicalVertexId">
           <circle :cx="point.x" :cy="point.y" r="8" :fill="point.owner === undefined ? '#e5e7eb' : COLORS[point.owner]" stroke="#475569" />
         </g>
       </svg>
+      </Teleport>
     </section>`
 };

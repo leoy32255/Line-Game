@@ -37,8 +37,15 @@ export function drawTurnOrderStrip(ui, options = {}) {
       ui.ctx.strokeStyle = region.contrast; ui.ctx.lineWidth = 1;
       ui.ctx.strokeRect(region.x + 1, region.y + 1, region.width - 2, region.height - 2);
     }
-    text(String(region.order), region.x + region.width / 2, region.y + region.height / 2,
-      Math.min(16, region.width < 42 ? 12 : 15), options.disabled ? '#8194ae' : region.contrast, 'center', 'bold');
+    if (ui.ctx && !options.disabled && options.selected === region.player) {
+      ui.ctx.strokeStyle = '#f4f8ff'; ui.ctx.lineWidth = 3;
+      ui.ctx.strokeRect(region.x + 2, region.y + 2, region.width - 4, region.height - 4);
+    }
+    const ink = options.disabled ? '#8194ae' : region.contrast, cx = region.x + region.width / 2;
+    text(String(region.order), cx, region.y + 12, 13, ink, 'center', 'bold');
+    const name = options.labels?.[region.player] || region.player;
+    const font = Math.min(13, Math.max(9, (region.width - 6) / Math.max(1, name.length)));
+    text(name, cx, region.y + region.height - 11, font, ink, 'center');
   }
   const rows = regions.length ? Math.floor((regions.length - 1) / Math.max(1, Math.min(options.columns || 6, options.players?.length || 1))) + 1 : 0;
   return { height: rows * (options.tileHeight || 42) + Math.max(0, rows - 1) * (options.gap ?? 6), regions };

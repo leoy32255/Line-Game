@@ -7,6 +7,16 @@ export function createWxInput(api, { now = Date.now } = {}) {
     const x = event?.clientX ?? event?.x, y = event?.clientY ?? event?.y;
     return Number.isFinite(x) && Number.isFinite(y) ? { clientX: x, clientY: y } : null;
   };
+  // Touch callbacks in some hosts use x/y like desktop mouse events. The
+  // canvas always expects logical client coordinates; keep each touch's ID.
+  const touchEvent = event => {
+    const normalize = value => {
+      const p = point(value);
+      return p && (value.clientX !== p.clientX || value.clientY !== p.clientY) ? { ...value, ...p } : value;
+    };
+    return { ...event, touches: Array.from(event.touches || [], normalize),
+      changedTouches: Array.from(event.changedTouches || [], normalize) };
+  };
   const listen = (name, handler) => {
     if (typeof api[`on${name}`] !== 'function') return;
     const wrapped = event => { if (!disposed) handler(event || {}); };
@@ -24,7 +34,8 @@ export function createWxInput(api, { now = Date.now } = {}) {
     if (active) callbacks.cancel?.({ touches: [] });
     active = null; paired = false; lastPoint = null;
   };
-  listen('TouchStart', event => {
+  listen('TouchStart', raw => {
+    const event = touchEvent(raw);
     const p = point(event.touches?.[0]);
     if (active === 'mouse') {
       paired = Boolean(p && lastPoint && Math.hypot(p.clientX - lastPoint.clientX, p.clientY - lastPoint.clientY) < 24);
@@ -33,14 +44,17 @@ export function createWxInput(api, { now = Date.now } = {}) {
     if (duplicate('touch', p)) return;
     active = 'touch'; lastPoint = p; callbacks.start?.(event);
   });
-  listen('TouchMove', event => {
+  listen('TouchMove', raw => {
+    const event = touchEvent(raw);
     if (active !== 'touch' && !(active === 'mouse' && paired)) return;
     lastPoint = point(event.touches?.[0]) || lastPoint; callbacks.move?.(event);
   });
-  listen('TouchEnd', event => {
+  listen('TouchEnd', raw => {
+    const event = touchEvent(raw);
     if (active !== 'touch' && !(active === 'mouse' && paired)) return;
+    if (!event.touches.length && !event.changedTouches.length && lastPoint) event.changedTouches = [lastPoint];
     callbacks.end?.(event);
-    if (!event.touches?.length) finish('touch', point(event.changedTouches?.[0]) || lastPoint);
+    if (!event.touches.length) finish('touch', point(event.changedTouches[0]) || lastPoint);
   });
   listen('TouchCancel', event => {
     if (active !== 'touch' && !(active === 'mouse' && paired)) return;

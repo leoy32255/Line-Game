@@ -39,6 +39,8 @@ function beginNumberInput({ value, onInput, onConfirm, onBlur }) {
     input.value = String(next?.value ?? next ?? ''); return true;
   } };
 }
+// Touch can send a compatibility mousedown after pointerup has already focused the number field.
+canvas.addEventListener('mousedown', event => { if (numberInput) event.preventDefault(); });
 canvas.addEventListener('pointerdown', event => {
   if (event.pointerType === 'mouse' && event.button !== 0) return;
   activeTouches.set(event.pointerId, coordinates(event)); canvas.setPointerCapture(event.pointerId);
@@ -65,6 +67,15 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) activ
 function dialog(title, { items, input = false, cancel = true } = {}) {
   return new Promise(resolve => {
     const box = document.createElement('dialog'), heading = document.createElement('p');
+    // A touch that opens the dialog on pointerup may send its click to the new button underneath.
+    let pressed = null;
+    box.addEventListener('pointerdown', event => { pressed = event.target; });
+    box.addEventListener('pointercancel', () => { pressed = null; });
+    box.addEventListener('click', event => {
+      const sameButton = event.target === pressed;
+      pressed = null;
+      if (event.detail && !sameButton) { event.preventDefault(); event.stopPropagation(); }
+    }, true);
     heading.textContent = title; box.append(heading);
     const field = input ? document.createElement('input') : null;
     if (field) { field.setAttribute('aria-label', title); box.append(field); }

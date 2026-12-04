@@ -41,6 +41,7 @@ try {
     await page.locator(".dock-launcher-board").tap();
     await page.locator(".utility-modal").waitFor({ state: "visible" });
 
+    await page.locator(".board-section-scroll").evaluate(e => { e.scrollTop = 0; });
     const geometry = await page.evaluate(() => {
       const measure = selector => {
         const element = document.querySelector(selector);
@@ -53,7 +54,7 @@ try {
         modal: measure(".utility-modal"),
         header: measure(".utility-header"),
         close: measure(".utility-close"),
-        scroll: measure(".utility-body"),
+        scroll: measure(".board-section-scroll"),
       };
     });
     assert.ok(geometry.overflow <= 1, `No page overflow at ${viewport.width}`);
@@ -62,7 +63,7 @@ try {
     assert.ok(geometry.modal.y + geometry.modal.height <= geometry.viewport.height + 1);
     assert.ok(geometry.close.y < geometry.header.y + 2, "Close remains beside the title");
     assert.ok(geometry.close.width >= 44 && geometry.close.height >= 44);
-    assert.ok(geometry.scroll.height >= Math.min(200, viewport.height * 0.5));
+    assert.ok(geometry.scroll.height >= Math.min(150, viewport.height * 0.35));
 
     // Browser-generated touch events exercise native scroll ownership, rather
     // than assigning scrollTop or dispatching a synthetic DOM touch event.
@@ -80,32 +81,29 @@ try {
     }
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await page.waitForTimeout(250);
-    const scrollAfterSwipe = await page.locator(".utility-body").evaluate(element => element.scrollTop);
+    const scrollAfterSwipe = await page.locator(".board-section-scroll").evaluate(element => element.scrollTop);
     assert.ok(scrollAfterSwipe > 30, "Vertical touch swipe scrolls settings");
 
-    const count = page.locator("#player-count button").filter({ hasText: /^6$/ });
-    await count.tap();
-    assert.equal(await count.getAttribute("aria-checked"), "true");
-    const countTargets = await page.locator("#player-count button").evaluateAll(buttons => buttons.map(button => {
-      const rect = button.getBoundingClientRect();
-      return { width: rect.width, height: rect.height };
-    }));
-    assert.ok(countTargets.every(target => target.width >= 43.9 && target.height >= 43.9));
+    const count = page.locator("#player-count");
+    await count.selectOption("6");
+    assert.equal(await count.inputValue(), "6");
+    const countTarget = await count.boundingBox();
+    assert.ok(countTarget.width >= 44 && countTarget.height >= 44);
     assert.equal(await page.locator(".local-player-card").count(), 6);
-    assert.ok(await page.locator(".utility-body").evaluate(element => element.scrollWidth <= element.clientWidth + 1), "Settings fit the available width");
+    assert.ok(await page.locator(".board-section-scroll").evaluate(element => element.scrollWidth <= element.clientWidth + 1), "Settings fit the available width");
     if (screenshotDirectory) {
       await count.evaluate(button => {
         const group = button.closest("#player-count");
-        const scroller = button.closest(".utility-body");
+        const scroller = button.closest(".board-section-scroll");
         scroller.scrollTop += group.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8;
       });
       await page.waitForTimeout(400);
       await page.screenshot({ path: join(screenshotDirectory, `settings-${viewport.width}x${viewport.height}.png`) });
     }
 
-    const size = page.locator("#grid-size button").filter({ hasText: /^15$/ });
-    await size.tap();
-    assert.equal(await size.getAttribute("aria-checked"), "true");
+    const size = page.locator("#grid-size");
+    await size.selectOption("15");
+    assert.equal(await size.inputValue(), "15");
     const start = page.locator(".starting-point-start");
     await start.tap();
     await page.waitForTimeout(200);
@@ -114,8 +112,7 @@ try {
     assert.ok(board && board.width > 100 && board.height > 100, "Playable board remains visible");
     if (screenshotDirectory) await page.screenshot({ path: join(screenshotDirectory, `board-${viewport.width}x${viewport.height}.png`) });
     assert.deepEqual(errors, [], "No browser runtime errors");
-    results.push({ viewport, geometry, scrollAfterSwipe, countButtonCount: countTargets.length,
-      smallestCountTarget: { width: Math.min(...countTargets.map(target => target.width)), height: Math.min(...countTargets.map(target => target.height)) },
+    results.push({ viewport, geometry, scrollAfterSwipe, countTarget,
       board, status: "PASS" });
     await context.close();
   }

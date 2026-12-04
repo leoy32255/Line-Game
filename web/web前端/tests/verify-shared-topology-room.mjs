@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, webcrypto } from 'node:crypto';
 import '../TopologyGameEngine.js';
 import GameEngine from '../GameEngine.js';
+import { roomSettingsFromBoard } from '../OnlineRoomSettings.js';
 import { createSurfacePreset } from '../BoardPresets.js';
 import { canonicalize } from '../ReplayCodec.js';
 import { verifySharedRoom, sharedRoomPayload, sharedRoomCreateSettings } from '../SharedRoomClient.js';
@@ -10,6 +11,12 @@ const boardDefinition = createSurfacePreset('cylinder', { gridSize: 5 });
 const initial = new GameEngine({ boardDefinition, rulesVersion:'surface-v1' });
 const settings = { gridSize:5, playerCount:2, boardShape:'custom', rulesVersion:'surface-v1', boardDefinition,
  boardHash:initial.boardHash, topologyProtocolVersion:'board-topology-v1', rootMode:'classic', rootRulesVersion:'root-v1', startPlayer:'BLACK', botCount:0 };
+const topologyDraft = { ...settings, turnOrder: ['BLACK', 'WHITE'], undoEnabled: true, undoMaxCount: 4,
+  playerSetup: { BLACK: { choice: 'human' }, WHITE: { choice: 'topology-generic' } },
+  hintEnabled: true, hintMaxCount: 3, initialPositions: initial.getSnapshot().initialPositions };
+const request = roomSettingsFromBoard(topologyDraft);
+assert.deepEqual(JSON.parse(JSON.stringify(request)), { ...settings, turnOrder: ['BLACK', 'WHITE'], undoEnabled: true, undoMaxCount: 4 });
+assert.equal(topologyDraft.playerSetup.WHITE.choice, 'topology-generic');
 const vertexId = initial.getLegalMoves()[0].vertexId;
 assert.ok(initial.playMove(vertexId).success);
 const snap = initial.getSnapshot();

@@ -153,6 +153,7 @@ async function createRoom(client) {
   const page = client.page;
   await page.locator(".dock-launcher-network").click();
   await page.locator(".panel-network .actions-stack > .action-button-secondary").nth(0).click();
+  await page.locator(".board-start-bar").getByRole("button", { name: "创建房间" }).click();
   await page.waitForFunction(() => Boolean(document.querySelector("#app")?._vnode?.component?.proxy?.session?.roomId), null, { timeout: 15_000 });
   return (await vmState(page)).roomId;
 }
@@ -173,7 +174,7 @@ async function waitForMatch(client) {
 }
 
 async function closeUtility(client) {
-  const close = client.page.locator(".utility-close");
+  const close = client.page.locator(".utility-overlay:not(.fade-leave-active) .utility-close");
   if (await close.isVisible()) await close.click();
 }
 
@@ -219,6 +220,16 @@ try {
 
   await host.page.waitForFunction(() => document.querySelector("#app")?._vnode?.component?.proxy?.roomInfo?.players?.length === 2);
   await guest.page.waitForFunction(() => document.querySelector("#app")?._vnode?.component?.proxy?.roomInfo?.players?.length === 2);
+  await host.page.getByRole("button", { name: "房间设置与行动顺序" }).click();
+  await host.page.locator("#undo-max-count").fill("4");
+  await host.page.locator("#undo-max-count").press("Tab");
+  await host.page.getByRole("button", { name: "保存房间设置" }).click();
+  for (const client of [host, guest]) {
+    await client.page.waitForFunction(() => {
+      const settings = document.querySelector("#app")._vnode.component.proxy.roomInfo.settings;
+      return settings.undoMaxCount === 4 && settings.rootMode === "add";
+    });
+  }
   await ready(host);
   await ready(guest);
   await Promise.all([waitForMatch(host), waitForMatch(guest)]);
@@ -331,6 +342,7 @@ try {
     coverage: [
       "UI registration and login",
       "root-v2 room creation and join",
+      "host saves undo limit; host and guest retain add-root mode",
       "two-client ready and start",
       "authoritative placement and dynamic root action",
       "tab close and authenticated reconnect",

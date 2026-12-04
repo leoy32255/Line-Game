@@ -14,7 +14,8 @@ export async function startFixture(repo, python) {
   const parent = path.join(repo, 'local_artifacts', 'wechat-browser-fixture');
   await fs.mkdir(parent, { recursive: true });
   const directory = await fs.mkdtemp(path.join(parent, 'run-'));
-  const child = spawn(python, [path.join(repo, 'web/tests/wechat_fixture_server.py'), String(port), path.join(directory, 'fixture.sqlite3')],
+  const child = spawn(python, [path.join(repo, 'web/tests/wechat_release_fixture_server.py'),
+    '--service-root', repo, '--port', String(port), '--database', path.join(directory, 'fixture.sqlite3')],
     { cwd: repo, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
   let error = '', stopped = false;
   child.stderr.on('data', chunk => { error = (error + chunk).slice(-2000); });

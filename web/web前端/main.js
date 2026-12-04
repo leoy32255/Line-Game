@@ -1,4 +1,4 @@
-const APP_ASSET_VERSION = "20261203-home-startup-r1";
+const APP_ASSET_VERSION = "20261203-board-workspace-r2";
 
 // main.js 只做两件事：
 // 1. 确保浏览器拿到 Vue 运行时
@@ -64,7 +64,7 @@ async function ensureVueRuntime() {
 }
 
 function importAppModule() {
-  return import("./OnlineApp.js?v=20261203-home-startup-r1");
+  return import("./OnlineApp.js?v=20261203-board-workspace-r2");
 }
 
 async function installTopologyRuntime() {

@@ -83,11 +83,11 @@ import {
 } from "./ReplayCodec.js?v=20261029-unified-r1";
 import { TrainingContribution, ContributionPanel, supportsContributionActors } from "./TrainingContribution.js?v=20261029-unified-r1";
 import { localAIPlayer, localMatchActors, localMatchMode, localPlayerProfile, normalizeLocalPlayers, normalizeLocalPlayerDraft, prepareLocalPlayersForNewMatch, supportsRootModeAI, loadLocalMatchPreferences, persistLocalMatchPreferences } from "./LocalAIModes.js?v=20261029-unified-r1";
-import { roomSettingsFromBoard, normalizeRoomPlayerSetup } from "./OnlineRoomSettings.js?v=20261029-unified-r1";
-import LocalPlayerSetup from "./LocalPlayerSetup.js?v=20261114-geometric-space-r1";
+import { roomSettingsFromBoard, normalizeRoomPlayerSetup } from "./OnlineRoomSettings.js?v=20261203-board-workspace-r2";
+import LocalPlayerSetup from "./LocalPlayerSetup.js?v=20261203-board-workspace-r2";
 import TurnOrderSetup, { resizeTurnOrder } from "./TurnOrderSetup.js?v=20261114-geometric-space-r1";
-import StartingPointSetup from "./StartingPointSetup.js?v=20261114-geometric-space-r1";
-import TopologyStartingPointSetup, { topologyDefaultDefinition } from "./TopologyStartingPointSetup.js?v=20261029-unified-r1";
+import StartingPointSetup from "./StartingPointSetup.js?v=20261203-board-workspace-r2";
+import TopologyStartingPointSetup, { topologyDefaultDefinition } from "./TopologyStartingPointSetup.js?v=20261203-board-workspace-r1";
 import { createTopologyStartingDefinition, prepareTopologyNewMatchSettings } from "./TopologyStartingPoints.js?v=20261029-unified-r1";
 import { randomInitialPositions, randomInitialRoots, requiresExplicitStartingPoints, startingPointSettings } from "./StartingPoints.js?v=20261029-unified-r1";
 import { resolveInitialPositions, resolveBoardShape, RootMode } from "./GameEngine.js?v=20261029-unified-r1";
@@ -732,11 +732,15 @@ const SetupPanel = {
     localStarted: { type: Boolean, default: false },
     startingPoints: { type: Object, default: () => ({}) },
     roomSetupOpen: { type: Boolean, default: false },
+    creatingRoom: Boolean,
     contributionState: { type: Object, required: true },
     aiAvailable: {
       type: Boolean,
       default: true,
     },
+    replayMode: Boolean,
+    topologyReady: Boolean,
+    startError: { type: String, default: "" },
     onlineAvailable: { type: Boolean, default: false },
     settingsLocked: {
       type: Boolean,
@@ -750,8 +754,16 @@ const SetupPanel = {
   setup(props) {
     const texts = computed(() => getAppTexts(props.language, props.uiStyle));
 
+    const zh = computed(() => props.language === "zh");
+    const replayFields = ref(null);
+    onMounted(() => {
+      if (props.replayMode) replayFields.value?.scrollIntoView({ block: "start" });
+    });
+    const shapeLabel = computed(() => ({ triangle: texts.value.triangleBoard, hexagon: texts.value.hexagonBoard,
+      diamond: texts.value.diamondBoard ?? (zh.value ? "菱形" : "Diamond"), custom: zh.value ? "拓扑棋盘" : "Topology" })[props.boardShape]);
     return {
-      texts,
+      texts, zh, replayFields, shapeLabel,
+      firstPlayer: computed(() => formatAppPlayerName(props.turnOrder[0] ?? props.startPlayer, props.language, props.uiStyle)),
       contributionSupported: computed(() => supportsContributionActors(localMatchActors(props.localPlayers, props.playerCount, props.gridSize, props.boardShape), {
         rulesVersion: "territory-v3", playerCount: props.playerCount, gridSize: props.gridSize, boardShape: props.boardShape,
         hintEnabled: props.hintEnabled, undoEnabled: props.undoEnabled, undoMaxCount: props.undoMaxCount,
@@ -765,206 +777,190 @@ const SetupPanel = {
     };
   },
   template: `
-    <section class="panel panel-setup modal-panel">
-      <div class="panel-head panel-head-inline">
-        <h2>{{ texts.setupLabel }}</h2>
-        <span class="panel-head-badge" v-if="settingsLocked">{{ texts.lockedLabel }}</span>
+    <section class="board-workspace">
+      <div class="draft-preview-card">
+        <div class="draft-caption">
+          <span class="draft-kicker"><i aria-hidden="true"></i>{{ zh ? '当前棋盘预览' : 'Board preview' }}</span>
+          <h3>{{ shapeLabel }}</h3>
+          <p>{{ zh ? '尺寸 ' + gridSize + ' · ' + playerCount + ' 人' : 'Size ' + gridSize + ' · ' + playerCount + ' players' }}</p>
+          <p class="draft-first">{{ zh ? '先手' : 'First turn' }} · {{ firstPlayer }}</p>
+        </div>
+        <div id="draft-board-preview" class="draft-board-diagram">
+          <span v-if="boardShape === 'custom' && !topologyReady">{{ zh ? '选择曲面后显示预览' : 'Select a surface to preview it' }}</span>
+        </div>
+        <div class="board-start-bar">
+          <button v-if="roomSetupOpen" type="button" class="action-button action-button-primary" :disabled="busy || settingsLocked || (boardShape === 'custom' && !topologyReady)" @click="$emit('save-room-settings')">{{ creatingRoom ? (zh ? '创建房间' : 'Create room') : (zh ? '保存房间设置' : 'Save room settings') }}</button>
+          <button v-else-if="aiAvailable && !replayMode" type="button" class="action-button action-button-primary setup-start" :class="boardShape === 'custom' ? 'local-topology-start' : 'starting-point-start'"
+            :disabled="busy || settingsLocked || (boardShape === 'custom' && !topologyReady)" @click="$emit('start-local-match')">{{ localStarted ? texts.localStartNew : texts.localStart }} <span aria-hidden="true">→</span></button>
+          <p v-if="startError" class="error-copy" role="alert">{{ startError }}</p>
+          <small v-else-if="settingsLocked">{{ texts.lockedLabel }}</small>
+          <small v-else-if="localStarted && aiAvailable && !roomSetupOpen && !replayMode">{{ zh ? '开始新局将替换当前对局。' : 'A new match replaces the current one.' }}</small>
+        </div>
       </div>
-
-      <div class="settings-cluster settings-cluster-standalone">
-        <div class="settings-grid">
-          <div>
-            <label class="field-label">{{ texts.languageLabel }}</label>
-            <div id="language-select" class="language-switcher language-switcher-inline" role="group" :aria-label="texts.languageLabel">
-              <button
-                class="language-button"
-                :class="{ 'is-active': language === 'zh' }"
-                :disabled="busy"
-                @click="$emit('update:language', 'zh')"
-              >
-                {{ texts.languageZhAction }}
-              </button>
-              <button
-                class="language-button"
-                :class="{ 'is-active': language === 'en' }"
-                :disabled="busy"
-                @click="$emit('update:language', 'en')"
-              >
-                {{ texts.languageEnAction }}
-              </button>
-            </div>
-          </div>
-          <div>
-            <label class="field-label">{{ texts.uiStyleLabel }}</label>
-            <div id="ui-style-select" class="language-switcher language-switcher-inline" role="group" :aria-label="texts.uiStyleLabel">
-              <button
-                class="language-button"
-                :class="{ 'is-active': uiStyle === 'casual' }"
-                :disabled="busy"
-                @click="$emit('update:ui-style', 'casual')"
-              >
-                {{ texts.uiStyleCasualAction }}
-              </button>
-              <button
-                class="language-button"
-                :class="{ 'is-active': uiStyle === 'academic' }"
-                :disabled="busy"
-                @click="$emit('update:ui-style', 'academic')"
-              >
-                {{ texts.uiStyleAcademicAction }}
-              </button>
-            </div>
-          </div>
-          <div>
-            <label id="player-count-label" class="field-label">{{ texts.playerCountLabel }}</label>
-            <div
-              id="player-count"
-              class="language-switcher language-switcher-inline player-count-choices"
-              role="radiogroup"
-              aria-labelledby="player-count-label"
-            >
-              <button
-                v-for="count in PLAYER_COUNT_OPTIONS"
-                :key="count"
-                type="button"
-                class="language-button"
-                :class="{ 'is-active': playerCount === count }"
-                role="radio"
-                :aria-checked="playerCount === count"
-                :disabled="busy || settingsLocked || (boardShape === 'custom' && count > 6)"
-                @click="$emit('update:player-count', count)"
-              >
-                {{ count }}
-              </button>
-            </div>
-          </div>
-          <div class="settings-grid-item-wide" v-if="aiAvailable || roomSetupOpen">
-            <LocalPlayerSetup :texts="texts" :language="language" :players="localPlayers" :player-count="playerCount" :board-shape="boardShape"
-              :root-mode="startingPoints.rootMode ?? 'classic'" :grid-size="gridSize"
-              :online="roomSetupOpen"
-              :initial-positions="startingPoints.initialPositions"
-              :start-player="startPlayer" :show-starter="false" :pending="localPending" :started="localStarted" :locked="busy || settingsLocked"
-              @update-player="$emit('update-local-player', $event)" @select-lab-model="$emit('select-lab-model', $event)" @update:start-player="$emit('update:start-player', $event)"
-              @swap="$emit('swap-local-players')" @start="$emit('start-local-match')" @open-topology-guide="$emit('open-topology-guide')">
-              <template #contribution>
-                <ContributionPanel v-if="!roomSetupOpen && boardShape !== 'custom'" :language="language" :state="contributionState" :supported="contributionSupported" @toggle="$emit('toggle-contributions', $event)" @retry="$emit('retry-contributions')" />
-              </template>
-            </LocalPlayerSetup>
-          </div>
-          <div v-if="aiAvailable || roomSetupOpen" class="settings-grid-item-wide"><TurnOrderSetup :order="turnOrder" :language="language" :ui-style="uiStyle" :locked="busy || settingsLocked" @change="$emit('update:turn-order', $event)" /></div>
-          <button v-if="roomSetupOpen" type="button" class="action-button action-button-primary" :disabled="busy || settingsLocked" @click="$emit('save-room-settings')">{{ language === 'zh' ? '保存房间设置' : 'Save room settings' }}</button>
-          <div class="settings-grid-item-wide">
-            <label id="grid-size-label" class="field-label">{{ texts.gridSizeLabel }}</label>
-            <div
-              id="grid-size"
-              class="board-choice-grid board-choice-grid-size"
-              role="radiogroup"
-              aria-labelledby="grid-size-label"
-            >
-              <button
-                v-for="size in GRID_SIZE_OPTIONS"
-                :key="size"
-                type="button"
-                class="board-choice-option board-choice-size"
-                :class="{ 'is-active': gridSize === size }"
-                role="radio"
-                :aria-checked="gridSize === size"
-                :disabled="busy || settingsLocked"
-                @click="$emit('update:grid-size', size)"
-              >
-                {{ size }}
-              </button>
-            </div>
-          </div>
-          <div v-if="aiAvailable || onlineAvailable" class="settings-grid-item-wide">
-            <label id="board-shape-label" class="field-label">{{ texts.boardShapeLabel }}</label>
-            <div id="board-shape" class="language-switcher language-switcher-inline" role="radiogroup" aria-labelledby="board-shape-label">
-              <button v-for="shape in ['triangle', 'diamond', 'hexagon', 'custom']" :key="shape" type="button" class="language-button"
-                :class="{ 'is-active': boardShape === shape }" role="radio" :aria-checked="boardShape === shape"
-                :data-board-shape="shape" :disabled="busy || settingsLocked" @click="$emit('update:board-shape', shape)">
-                {{ shape === 'triangle' ? texts.triangleBoard : shape === 'diamond' ? (texts.diamondBoard ?? (language === 'zh' ? '菱形' : 'Diamond')) : shape === 'hexagon' ? texts.hexagonBoard : (language === 'zh' ? '拓扑棋盘' : 'Topology board') }}
-              </button>
-            </div>
-          </div>
-          <div v-if="boardShape === 'custom'" class="settings-grid-item-wide"><slot name="topology-feedback"></slot></div>
-          <div v-if="boardShape === 'custom'" class="settings-grid-item-wide topology-setup-slot">
-            <slot name="topology"></slot>
-          </div>
-          <StartingPointSetup v-if="(aiAvailable || onlineAvailable) && boardShape !== 'custom'" class="settings-grid-item-wide" :texts="texts" :language="language" :online="onlineAvailable"
-            :player-count="playerCount" :board-shape="boardShape" :grid-size="gridSize" :selection="startingPoints" :locked="busy || settingsLocked"
-            @update="$emit('update-starting-points', $event)" @start="$emit('start-local-match')" />
-          <div class="settings-grid-item-wide settings-timing-row">
-            <div class="settings-timing-controls">
-          <div>
-            <label class="field-label" for="turn-timer-enabled">{{ texts.turnTimerLabel }}</label>
-            <label class="toggle-field" for="turn-timer-enabled">
-              <input
-                id="turn-timer-enabled"
-                type="checkbox"
-                :checked="turnTimerEnabled"
-                :disabled="busy || settingsLocked"
-                @change="$emit('update:turn-timer-enabled', $event.target.checked)"
-              />
-              <span>{{ turnTimerEnabled ? texts.toggleOn : texts.toggleOff }}</span>
-            </label>
-          </div>
-          <div>
-            <label class="field-label" for="turn-time-limit">{{ texts.turnTimerDurationLabel }}</label>
-            <input
-              id="turn-time-limit"
-              class="input-field input-field-compact"
-              type="number"
-              :min="TURN_TIMER_MIN_SECONDS"
-              :max="TURN_TIMER_MAX_SECONDS"
-              :value="turnTimeLimitSeconds"
-              :disabled="busy || settingsLocked || !turnTimerEnabled"
-              @change="$emit('update:turn-time-limit-seconds', Number($event.target.value))"
-            />
-          </div>
-          <div v-if="(playerCount <= 3 && boardShape === 'triangle') || boardShape === 'custom'">
-            <label class="field-label" for="hint-enabled">{{ texts.hintSwitchLabel }}</label>
-            <label class="toggle-field" for="hint-enabled">
-              <input
-                id="hint-enabled"
-                type="checkbox"
-                :checked="hintEnabled"
-                :disabled="busy || settingsLocked"
-                @change="$emit('update:hint-enabled', $event.target.checked)"
-              />
-              <span>{{ hintEnabled ? texts.toggleOn : texts.toggleOff }}</span>
-            </label>
-          </div>
-          <div v-if="(playerCount <= 3 && boardShape === 'triangle') || boardShape === 'custom'">
-            <label class="field-label" for="hint-max-count">{{ texts.hintMaxCountLabel }}</label>
-            <input
-              id="hint-max-count"
-              class="input-field input-field-compact"
-              type="number"
-              :min="HINT_MAX_COUNT_MIN"
-              :max="HINT_MAX_COUNT_MAX"
-              :value="hintMaxCount"
-              :disabled="busy || settingsLocked || !hintEnabled"
-              @change="$emit('update:hint-max-count', Number($event.target.value))"
-            />
-          </div>
-          <div v-if="aiAvailable || onlineAvailable">
-            <label class="field-label" for="undo-enabled">{{ texts.undoSwitchLabel }}</label>
-            <label class="toggle-field" for="undo-enabled">
-              <input id="undo-enabled" type="checkbox" :checked="undoEnabled"
-                :disabled="busy || settingsLocked" @change="$emit('update:undo-enabled', $event.target.checked)" />
-              <span>{{ undoEnabled ? texts.toggleOn : texts.toggleOff }}</span>
-            </label>
-          </div>
-          <div v-if="aiAvailable || onlineAvailable">
-            <label class="field-label" for="undo-max-count">{{ texts.undoMaxCountLabel }}</label>
-            <input id="undo-max-count" class="input-field input-field-compact" type="number" min="1" max="100"
-              :value="undoMaxCount" :disabled="busy || settingsLocked || !undoEnabled"
-              @change="$emit('update:undo-max-count', Number($event.target.value))" />
-          </div>
-            </div>
-            <p v-if="(aiAvailable || onlineAvailable) && undoEnabled" class="help-copy">{{ onlineAvailable ? texts.onlineUndoHelp : texts.undoHelp }}</p>
+      <div class="board-section-scroll board-section panel-setup" tabindex="0" :aria-label="zh ? '棋盘设置与棋谱' : 'Board setup and replays'">
+        <div v-if="aiAvailable || onlineAvailable" class="settings-grid-item-wide">
+          <label id="board-shape-label" class="field-label">{{ texts.boardShapeLabel }}</label>
+          <div id="board-shape" class="language-switcher language-switcher-inline" role="radiogroup" aria-labelledby="board-shape-label">
+            <button v-for="shape in ['triangle', 'diamond', 'hexagon', 'custom']" :key="shape" type="button" class="language-button"
+              :class="{ 'is-active': boardShape === shape }" role="radio" :aria-checked="boardShape === shape"
+              :data-board-shape="shape" :disabled="busy || settingsLocked" @click="$emit('update:board-shape', shape)">
+              <span class="board-shape-mark" aria-hidden="true">{{ {triangle:'△', diamond:'◇', hexagon:'⬡', custom:'▱'}[shape] }}</span>
+              {{ shape === 'triangle' ? texts.triangleBoard : shape === 'diamond' ? (texts.diamondBoard ?? (language === 'zh' ? '菱形' : 'Diamond')) : shape === 'hexagon' ? texts.hexagonBoard : (language === 'zh' ? '拓扑棋盘' : 'Topology board') }}
+            </button>
           </div>
         </div>
+        <div class="board-number-fields">
+          <div>
+            <label for="grid-size" class="field-label">{{ texts.gridSizeLabel }}</label>
+            <select id="grid-size" class="input-field" :value="gridSize" :disabled="busy || settingsLocked" @change="$emit('update:grid-size', Number($event.target.value))">
+              <option v-for="size in GRID_SIZE_OPTIONS" :key="size" :value="size">{{ size }}</option>
+            </select>
+          </div>
+          <div>
+            <label for="player-count" class="field-label">{{ texts.playerCountLabel }}</label>
+            <select id="player-count" class="input-field" :value="playerCount" :disabled="busy || settingsLocked" @change="$emit('update:player-count', Number($event.target.value))">
+              <option v-for="count in PLAYER_COUNT_OPTIONS" :key="count" :value="count" :disabled="boardShape === 'custom' && count > 6">{{ zh ? count + ' 人' : count }}</option>
+            </select>
+          </div>
+        </div>
+        <div v-if="boardShape === 'custom'" class="settings-grid-item-wide"><slot name="topology-feedback"></slot></div>
+        <div v-if="boardShape === 'custom'" class="settings-grid-item-wide topology-setup-slot">
+          <slot name="topology"></slot>
+        </div>
+        <StartingPointSetup v-if="boardShape !== 'custom'" preview-target="#draft-board-preview" class="settings-grid-item-wide" :texts="texts" :language="language" :online="onlineAvailable"
+          :player-count="playerCount" :board-shape="boardShape" :grid-size="gridSize" :selection="startingPoints" :locked="busy || settingsLocked"
+          @update="$emit('update-starting-points', $event)" />
+        <p v-if="!aiAvailable && !roomSetupOpen" class="help-copy">{{ zh ? '此模式下不能编辑席位。' : 'Seats cannot be edited in this mode.' }}</p>
+        <div class="settings-grid-item-wide" v-if="aiAvailable || roomSetupOpen">
+          <LocalPlayerSetup :texts="texts" :language="language" :players="localPlayers" :player-count="playerCount" :board-shape="boardShape"
+            :root-mode="startingPoints.rootMode ?? 'classic'" :grid-size="gridSize"
+            :online="roomSetupOpen"
+            :initial-positions="startingPoints.initialPositions"
+            :start-player="startPlayer" :show-starter="false" :show-start-action="false" :pending="localPending" :started="localStarted" :locked="busy || settingsLocked"
+            @update-player="$emit('update-local-player', $event)" @select-lab-model="$emit('select-lab-model', $event)" @update:start-player="$emit('update:start-player', $event)"
+            @swap="$emit('swap-local-players')" @start="$emit('start-local-match')" @open-topology-guide="$emit('open-topology-guide')">
+            <template #contribution>
+              <ContributionPanel v-if="!roomSetupOpen && boardShape !== 'custom'" :language="language" :state="contributionState" :supported="contributionSupported" @toggle="$emit('toggle-contributions', $event)" @retry="$emit('retry-contributions')" />
+            </template>
+          </LocalPlayerSetup>
+        </div>
+        <div v-if="aiAvailable || roomSetupOpen" class="settings-grid-item-wide"><TurnOrderSetup :order="turnOrder" :language="language" :ui-style="uiStyle" :locked="busy || settingsLocked" @change="$emit('update:turn-order', $event)" /></div>
+        <div class="settings-grid-item-wide settings-timing-row">
+          <div class="settings-timing-controls">
+        <div>
+          <label class="field-label" for="turn-timer-enabled">{{ texts.turnTimerLabel }}</label>
+          <label class="toggle-field" for="turn-timer-enabled">
+            <input
+              id="turn-timer-enabled"
+              type="checkbox"
+              :checked="turnTimerEnabled"
+              :disabled="busy || settingsLocked"
+              @change="$emit('update:turn-timer-enabled', $event.target.checked)"
+            />
+            <span>{{ turnTimerEnabled ? texts.toggleOn : texts.toggleOff }}</span>
+          </label>
+        </div>
+        <div>
+          <label class="field-label" for="turn-time-limit">{{ texts.turnTimerDurationLabel }}</label>
+          <input
+            id="turn-time-limit"
+            class="input-field input-field-compact"
+            type="number"
+            :min="TURN_TIMER_MIN_SECONDS"
+            :max="TURN_TIMER_MAX_SECONDS"
+            :value="turnTimeLimitSeconds"
+            :disabled="busy || settingsLocked || !turnTimerEnabled"
+            @change="$emit('update:turn-time-limit-seconds', Number($event.target.value))"
+          />
+        </div>
+        <div v-if="(playerCount <= 3 && boardShape === 'triangle') || (boardShape === 'custom' && !roomSetupOpen)">
+          <label class="field-label" for="hint-enabled">{{ texts.hintSwitchLabel }}</label>
+          <label class="toggle-field" for="hint-enabled">
+            <input
+              id="hint-enabled"
+              type="checkbox"
+              :checked="hintEnabled"
+              :disabled="busy || settingsLocked"
+              @change="$emit('update:hint-enabled', $event.target.checked)"
+            />
+            <span>{{ hintEnabled ? texts.toggleOn : texts.toggleOff }}</span>
+          </label>
+        </div>
+        <div v-if="(playerCount <= 3 && boardShape === 'triangle') || (boardShape === 'custom' && !roomSetupOpen)">
+          <label class="field-label" for="hint-max-count">{{ texts.hintMaxCountLabel }}</label>
+          <input
+            id="hint-max-count"
+            class="input-field input-field-compact"
+            type="number"
+            :min="HINT_MAX_COUNT_MIN"
+            :max="HINT_MAX_COUNT_MAX"
+            :value="hintMaxCount"
+            :disabled="busy || settingsLocked || !hintEnabled"
+            @change="$emit('update:hint-max-count', Number($event.target.value))"
+          />
+        </div>
+        <div v-if="aiAvailable || onlineAvailable">
+          <label class="field-label" for="undo-enabled">{{ texts.undoSwitchLabel }}</label>
+          <label class="toggle-field" for="undo-enabled">
+            <input id="undo-enabled" type="checkbox" :checked="undoEnabled"
+              :disabled="busy || settingsLocked" @change="$emit('update:undo-enabled', $event.target.checked)" />
+            <span>{{ undoEnabled ? texts.toggleOn : texts.toggleOff }}</span>
+          </label>
+        </div>
+        <div v-if="aiAvailable || onlineAvailable">
+          <label class="field-label" for="undo-max-count">{{ texts.undoMaxCountLabel }}</label>
+          <input id="undo-max-count" class="input-field input-field-compact" type="number" min="1" max="100"
+            :value="undoMaxCount" :disabled="busy || settingsLocked || !undoEnabled"
+            @change="$emit('update:undo-max-count', Number($event.target.value))" />
+        </div>
+          </div>
+          <p v-if="(aiAvailable || onlineAvailable) && undoEnabled" class="help-copy">{{ onlineAvailable ? texts.onlineUndoHelp : texts.undoHelp }}</p>
+        </div>          <h3>{{ zh ? '界面偏好' : 'Interface preferences' }}</h3>
+        <div class="board-field-stack">
+        <div>
+          <label class="field-label">{{ texts.languageLabel }}</label>
+          <div id="language-select" class="language-switcher language-switcher-inline" role="group" :aria-label="texts.languageLabel">
+            <button
+              class="language-button"
+              :class="{ 'is-active': language === 'zh' }"
+              :disabled="busy"
+              @click="$emit('update:language', 'zh')"
+            >
+              {{ texts.languageZhAction }}
+            </button>
+            <button
+              class="language-button"
+              :class="{ 'is-active': language === 'en' }"
+              :disabled="busy"
+              @click="$emit('update:language', 'en')"
+            >
+              {{ texts.languageEnAction }}
+            </button>
+          </div>
+        </div>
+        <div>
+          <label class="field-label">{{ texts.uiStyleLabel }}</label>
+          <div id="ui-style-select" class="language-switcher language-switcher-inline" role="group" :aria-label="texts.uiStyleLabel">
+            <button
+              class="language-button"
+              :class="{ 'is-active': uiStyle === 'casual' }"
+              :disabled="busy"
+              @click="$emit('update:ui-style', 'casual')"
+            >
+              {{ texts.uiStyleCasualAction }}
+            </button>
+            <button
+              class="language-button"
+              :class="{ 'is-active': uiStyle === 'academic' }"
+              :disabled="busy"
+              @click="$emit('update:ui-style', 'academic')"
+            >
+              {{ texts.uiStyleAcademicAction }}
+            </button>
+          </div>
+        </div>
+        </div>
+        <div class="board-replays" ref="replayFields"><slot name="replays"></slot></div>
       </div>
     </section>
   `,
@@ -1080,7 +1076,7 @@ const TopologySetupPanel = {
       <div class="settings-cluster settings-cluster-standalone">
         <label class="field-label">{{ zh ? '曲面预设' : 'Surface presets' }}</label>
         <div class="board-choice-grid board-choice-grid-3col" role="group" :aria-label="zh ? '曲面预设' : 'Surface presets'">
-          <button v-for="name in presetNames" :key="name" type="button" class="board-choice-option board-choice-size"
+          <button v-for="name in presetNames" :key="name" type="button" class="board-choice-option board-choice-size" :aria-pressed="definition?.topology?.preset === name" :class="{ 'is-active': definition?.topology?.preset === name }"
             :disabled="locked || busy" @click="$emit('select-preset', name)">{{ presetLabel(name) }}</button>
         </div>
         <p v-if="gridSize % 2 === 0 && ['tetrahedron', 'cone', 'sphere'].includes(definition?.topology?.preset)" class="help-copy topology-preset-effective-size" role="status">
@@ -1109,7 +1105,7 @@ const TopologySetupPanel = {
             @click="$emit('definition-load')">{{ zh ? '验证并使用 JSON' : 'Validate and use JSON' }}</button></div>
         </details>
       </div>
-      <TopologyStartingPointSetup v-if="definition" :definition="definition" :player-count="playerCount" :language="language" :locked="locked || busy" @change="$emit('update-starts', $event)" />
+      <TopologyStartingPointSetup v-if="definition" preview-target="#draft-board-preview" :definition="definition" :player-count="playerCount" :language="language" :locked="locked || busy" @change="$emit('update-starts', $event)" />
       <p v-if="definition" class="success-copy">{{ zh ? '已选择：' : 'Selected: ' }}{{ sourceLabel(source) }}</p>
       <p v-if="message" :class="message.startsWith('ERROR:') ? 'error-copy' : 'help-copy'">{{ message.replace(/^ERROR:\s*/, '') }}</p>
 
@@ -5242,7 +5238,7 @@ const App = {
         // A new random match gets a fresh opening. A pending preview is used
         // exactly as displayed, and saved matches never reroll on restoration.
         if (selectedBoardShape.value !== "custom" && localMatchStarted.value && !localSettingsChanged.value
-          && !startingPointPreviewFresh && selectedStartingPoints.value.startingPointMode === "random") {
+          && activeUtilityDeck.value !== "board" && !startingPointPreviewFresh && selectedStartingPoints.value.startingPointMode === "random") {
           const selectedRootMode = selectedStartingPoints.value.rootMode ?? RootMode.CLASSIC;
           selectedStartingPoints.value = selectedRootMode === RootMode.CLASSIC
             ? { startingPointMode: "random", initialPositions: randomInitialPositions(selectedGridSize.value, selectedPlayerCount.value, Math.random, selectedBoardShape.value) }
@@ -7532,8 +7528,7 @@ const App = {
         networkManager.url = serverUrl.value.trim();
         networkManager.setAuthToken(auth.value.token);
         const settings = normalizeAppGameSettings(draftGameSettings());
-        const requested = settings.boardShape === "custom" ? { ...settings, botCount: 0 }
-          : roomSettingsFromBoard(settings, selectedLocalPlayers.value);
+        const requested = roomSettingsFromBoard(settings, selectedLocalPlayers.value);
         await networkManager.createSharedRoom(requested);
         roomSetupOpen.value = false;
         activeUtilityDeck.value = "network";
@@ -7578,7 +7573,7 @@ const App = {
       networkBusy.value = true;
       try {
         const draft = draftGameSettings();
-        await networkManager.updateRoomSettings(draft.boardShape === "custom" ? { ...draft, botCount: 0 } : roomSettingsFromBoard(draft, selectedLocalPlayers.value));
+        await networkManager.updateRoomSettings(roomSettingsFromBoard(draft, selectedLocalPlayers.value));
         roomSetupOpen.value = false;
         activeUtilityDeck.value = "network";
       } catch (error) { handleNetworkError(error); }
@@ -8215,6 +8210,8 @@ const App = {
 
     const handleOpenUtilityDeck = async (deckKey) => {
       if (deckKey === "network" && tutorialActive.value && !await skipTutorial()) return;
+      // Opening a solo board directly must not inherit an abandoned room-creation form.
+      if (deckKey === "board" && roomStatus.value === "solo" && !session.value.roomId) roomSetupOpen.value = false;
       activeUtilityDeck.value = deckKey;
     };
 
@@ -8958,12 +8955,11 @@ const App = {
         variant="board"
         :visible="activeUtilityDeck === 'board'"
         :eyebrow="getTexts(language, uiStyle).stageFocusEyebrow"
-        :title="getTexts(language, uiStyle).boardDockTitle"
+        :title="language === 'zh' ? '棋盘设置与棋谱' : 'Board setup & replays'"
         :close-label="getTexts(language, uiStyle).closePanel"
         @close="handleCloseUtilityDeck"
       >
-        <div class="utility-grid utility-grid-board">
-          <SetupPanel
+        <SetupPanel
             :language="language"
             :ui-style="uiStyle"
             :player-count="selectedPlayerCount"
@@ -8980,9 +8976,13 @@ const App = {
             :turn-order="selectedTurnOrder"
             :local-pending="localSetupPending || localSettingsChanged"
             :local-started="localMatchStarted"
+            :replay-mode="replayMode"
+            :topology-ready="Boolean(selectedTopologyDefinition)"
+            :start-error="roomSetupOpen && networkError ? networkError : actionFeedbackTone === 'error' ? actionFeedback : ''"
             :starting-points="selectedStartingPoints"
             :contribution-state="contributionState"
             :room-setup-open="roomSetupOpen"
+            :creating-room="roomSetupOpen && !session.roomId"
             :ai-available="roomStatus === 'solo' && !tutorialActive"
             :online-available="roomStatus !== 'solo' && !tutorialActive"
             :settings-locked="settingsLocked"
@@ -9047,8 +9047,7 @@ const App = {
             @definition-load="loadTopologyDefinitionText"
           />
             </template>
-          </SetupPanel>
-
+            <template #replays>
           <div class="board-status-stack">
           <ScorePanel
             :game-state="gameState"
@@ -9081,7 +9080,8 @@ const App = {
             @exit-review="handleExitReplay"
           />
           </div>
-        </div>
+            </template>
+          </SetupPanel>
       </UtilityModal>
 
       <UtilityModal

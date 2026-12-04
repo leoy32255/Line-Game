@@ -61,8 +61,20 @@ export function roomHumanColors(settings = {}) {
 }
 
 export function roomSettingsFromBoard(settings = {}, players = settings.playerSetup) {
+  if (settings.rulesVersion === "surface-v1" || settings.boardShape === "custom") {
+    // Topology rooms get their starts from the hashed definition and have human seats only.
+    const { gridSize, playerCount, boardShape, rulesVersion, boardDefinition, boardHash, topologyProtocolVersion,
+      rootMode, rootRulesVersion, startPlayer, turnOrder, undoEnabled, undoMaxCount, turnTimerEnabled, turnTimeLimitSeconds } = settings;
+    return { gridSize, playerCount, boardShape, rulesVersion, boardDefinition, boardHash, topologyProtocolVersion,
+      rootMode, rootRulesVersion, startPlayer, turnOrder, undoEnabled, undoMaxCount, turnTimerEnabled, turnTimeLimitSeconds, botCount: 0 };
+  }
   const playerSetup = normalizeRoomPlayerSetup(settings, players);
   const result = { ...settings, playerSetup };
+  // The server derives default roots. Only random or custom starts carry explicit coordinates.
+  if (result.startingPointMode === "default") {
+    delete result.initialPositions;
+    delete result.initialRoots;
+  }
   result.botCount = roomBotColors(result).length;
   return result;
 }

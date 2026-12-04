@@ -41,10 +41,13 @@ export function drawBoardCabin(ui, area, state, actions) {
   }
   pair(['language', en ? 'Language · English' : '语言 · 中文', actions.language],
     ['terminology', en ? `Terms · ${state.terminology === 'war' ? 'Story' : 'Math'}` : `术语 · ${state.terminology === 'war' ? '战争' : '数学'}`, actions.terminology]);
+  const humanOnly = Boolean(state.roomSetup && state.boardShape === 'custom');
   if (state.roomSetup) {
     button('room-submit', state.roomSetup === 'create' ? label('createRoom') : (en ? 'Save room settings' : '保存房间设置'),
-      x, y, area.width, actions.submitRoom, { height: 44, font: 15, primary: true, disabled: state.roomBusy || state.online && !state.canEditOnline }); y += 54;
-    y += ui.wrap(state.roomSetup === 'create'
+      x, y, area.width, actions.submitRoom, { height: 44, font: 15, primary: true, disabled: state.roomBusy || state.invalidTurnOrder || state.online && !state.canEditOnline }); y += 54;
+    y += ui.wrap(state.roomSetup === 'create' && humanOnly
+      ? (en ? 'Topology rooms use human seats only. Invite a friend after creating the room.' : '拓扑房间仅支持真人席位。建房后可邀请好友。')
+      : state.roomSetup === 'create'
       ? (state.hostSeatAdded ? (en ? 'The first seat is now human for the host. Other human seats wait for friends.' : '已将第一席改为真人供房主使用，其余真人席位等待好友加入。')
         : (en ? 'The host takes the first human seat. Other human seats wait for friends; AI fills its assigned seats.' : '房主占第一个真人席位，其余真人席位等待邀请，AI 按设置补位。'))
       : state.nextGame ? (en ? 'Changes apply next game. This match continues.' : '修改在下一局生效，当前对局继续。')
@@ -56,11 +59,12 @@ export function drawBoardCabin(ui, area, state, actions) {
   group(en ? 'Players' : '参与者');
   slider('player-count', en ? 'Players' : '玩家人数', state.playerCount, 2, 15, x, y, area.width, actions.players, onlineLocked); y += 72;
   const players = playerIds(state.playerCount);
+  if (humanOnly && state.roomSetup !== 'create') y += ui.wrap(en ? 'Topology rooms use human seats only.' : '拓扑房间仅支持真人席位。', x, y + 8, area.width, 13, CABIN_COLORS.muted, 2) + 14;
   for (const player of players) {
     const name = actions.playerLabel(player), profile = state.controllers[player] || 'human';
     const incompatible = state.compatibleProfiles && !state.compatibleProfiles.includes(profile);
     button(`controller-${player}`, `${name} · ${label(`controller-${profile}`)}${incompatible ? (en ? ' · choose again' : ' · 请重选') : ''}`,
-      x, y, area.width, () => actions.controller(player), { height: 44, font: 14, disabled: onlineLocked }); y += 50;
+      x, y, area.width, () => actions.controller(player), { height: 44, font: 14, disabled: onlineLocked || humanOnly }); y += 50;
   }
   group(en ? 'Turn order' : '行动顺序');
   const order = Array.isArray(state.turnOrder) ? state.turnOrder : players;
@@ -68,7 +72,11 @@ export function drawBoardCabin(ui, area, state, actions) {
     onReorder: actions.turnOrder, x, y, width: area.width, disabled: onlineLocked };
   const orderStrip = typeof ui.orderStrip === 'function' ? ui.orderStrip(orderOptions) : drawTurnOrderStrip(ui, orderOptions);
   y += (typeof orderStrip === 'number' ? orderStrip : orderStrip?.height || 0) + 10;
-  y += ui.wrap(en ? 'Tap a colour, then drag to reorder. Swipe up or down to scroll.' : '点选颜色后拖动排序；直接上下滑动可滚动面板。', x, y + 3, area.width, 12, CABIN_COLORS.muted, 2) + 10;
+  const selected = state.selectedOrderPlayer && players.includes(state.selectedOrderPlayer) && actions.playerLabel(state.selectedOrderPlayer);
+  const orderHint = onlineLocked ? (en ? 'Only the host can change turn order.' : '仅房主可调整行动顺序。')
+    : selected ? (en ? 'Move ' + selected + ': tap its destination. Tap it again to cancel.' : '已选' + selected + '：点目标位置移动，再点本方取消。')
+      : (en ? 'Drag a side to its new position, or tap a side and then its destination.' : '拖动棋方调整顺序，也可先点棋方，再点目标位置。');
+  y += ui.wrap(orderHint, x, y + 3, area.width, 12, CABIN_COLORS.muted, 2) + 10;
   if (state.invalidTurnOrder) {
     y += ui.wrap(en ? 'The turn order is invalid. Restore the default order to continue.' : '行动顺序无效，请恢复默认顺序后继续。',
       x, y, area.width, 13, '#ff938d', 2) + 8;
@@ -132,8 +140,8 @@ export function drawBoardCabin(ui, area, state, actions) {
     ];
     for (let i = 0; i < presets.length; i += 2) {
       const [nameA, labelA] = presets[i], [nameB, labelB] = presets[i + 1] || [];
-      const selectedA = state.topologyPreset === nameA || state.topologySelected === nameA;
-      const selectedB = nameB && (state.topologyPreset === nameB || state.topologySelected === nameB);
+      const selectedA = state.topologyPreset === nameA;
+      const selectedB = nameB && (state.topologyPreset === nameB);
       pair([`topology-${nameA}`, labelA, () => actions.preset(nameA), onlineLocked || typeof actions.preset !== 'function', selectedA],
         nameB ? [`topology-${nameB}`, labelB, () => actions.preset(nameB), onlineLocked || typeof actions.preset !== 'function', selectedB] : null);
     }
@@ -170,7 +178,7 @@ export function drawBoardCabin(ui, area, state, actions) {
   if (state.startingPointMode === 'random') y += ui.wrap(en ? 'Tap Random roots to preview or shuffle the next opening. Later new games draw again; saves and replays keep their roots.' : '点击随机起点可预览或重新抽取下一局；之后重开会重新抽取，存档和复盘保留原起点。', x, y + 8, area.width, 13, CABIN_COLORS.muted, 3) + 18;
   numberField('clock-duration', en ? 'Clock · seconds per turn' : '计时 · 每回合秒数', state.playOptions.turnTimeLimitSeconds, 15, 200,
     'turnTimerEnabled', 'turnTimeLimitSeconds');
-  numberField('hint-count', en ? 'Hints · per match' : '提示 · 每局次数', Math.max(1, state.playOptions.hintMaxCount), 1, 10,
+  if (!humanOnly) numberField('hint-count', en ? 'Hints · per match' : '提示 · 每局次数', Math.max(1, state.playOptions.hintMaxCount), 1, 10,
     'hintEnabled', 'hintMaxCount');
   ui.wrap(state.online ? (en ? 'The host can edit all seats and board settings. Every human must approve an undo.' : '房主可调整席位和棋盘设置；每次联机悔棋需要所有真人同意。')
     : (en ? 'Match settings take effect when you restart. The current position is preserved.' : '对局设置在重开后生效，当前棋局会保留。'), x, y + 10, area.width, 13, CABIN_COLORS.muted, 3); y += 54;

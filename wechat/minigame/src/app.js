@@ -95,7 +95,7 @@ export function createApp(platform, config = {}) {
     ? Object.fromEntries(playerIds(playerCount).map(player => [player, topologyControllers[player] || 'human']))
     : controllers || presetControllers(mode, difficulty, draftPlayerCount(), draftSettings());
   const controllerMenuChoices = (count, settings = draftSettings()) => {
-    if (settings.rulesVersion === 'surface-v1') return ['human', 'topology-generic'];
+    if (settings.rulesVersion === 'surface-v1') return roomDraft ? ['human'] : ['human', 'topology-generic'];
     const ordinary = normalControllerChoices(count, settings);
     return experimentControllerChoices(count, settings).length ? [...ordinary, 'models'] : ordinary;
   };
@@ -237,10 +237,11 @@ export function createApp(platform, config = {}) {
           ...(initialRoots && startingPointMode !== 'random' ? { initialRoots } : {}),
           ...(rootMode !== 'classic' ? { rootMode, rootRulesVersion: 'root-v2' } : {}) }) })
       : JSON.parse(JSON.stringify(online.room.pendingSettings || online.room.settings));
-    const seats = kind === 'create' ? { ...draftControllers() } : roomControllers(settings);
+    const seats = kind === 'create' && settings.rulesVersion !== 'surface-v1' ? { ...draftControllers() } : roomControllers(settings);
     const hostSeatAdded = kind === 'create' && Object.values(seats).every(profile => profile !== 'human');
     if (hostSeatAdded) seats.BLACK = 'human';
-    roomDraft = { kind, settings, controllers: seats, hostSeatAdded };
+    roomDraft = { kind, settings, controllers: seats, hostSeatAdded,
+      topologyPreset: kind === 'create' && settings.boardDefinition ? topologyPreset : null };
     pauseForPanel(); friendsGeneration++; cabinGeneration++; cabinScroll = 0; cabin = null; scene = 'home'; redraw();
   }
   function editRoomDraft(overrides) {
@@ -299,7 +300,13 @@ export function createApp(platform, config = {}) {
       if (settings.startingPointMode === 'default') { delete settings.initialPositions; delete settings.initialRoots; }
     } catch (error) { return platform.message(errorText(error.message, t())); }
     if (draft.kind === 'create') return friendsMenu(null, 'create', settings);
-    if (await online.updateSettings(settings) && roomDraft === draft) { roomDraft = null; closeCabin(false); }
+    const saved = await online.updateSettings(settings);
+    if (roomDraft !== draft) return;
+    if (!saved) {
+      if (appVisible && online.error) await platform.message(errorText(online.error, t()));
+      return;
+    }
+    roomDraft = null; closeCabin(false);
   }
   const canPlay = () => isOnline() ? online.canPlay() : session.canPlay();
   const failedRoomBot = () => isOnline() && online.room?.lastBotResult?.success === false
@@ -388,7 +395,7 @@ export function createApp(platform, config = {}) {
         boardDefinition: next.definition, boardHash: next.boardHash, topologyProtocolVersion: 'board-topology-v1' };
       delete roomDraft.settings.initialPositions; delete roomDraft.settings.initialRoots;
       roomDraft.controllers = Object.fromEntries(playerIds(roomDraft.settings.playerCount).map(player =>
-        [player, roomDraft.controllers[player] === 'topology-generic' ? 'topology-generic' : 'human']));
+        [player, 'human']));
       roomDraft.topologyPreset = preset; editorMessage = ''; redraw(); return true;
     }
     try { saveBoardSelection(platform.storage, { schemaVersion: 1, kind: 'topology', size, playerCount,
@@ -418,7 +425,7 @@ export function createApp(platform, config = {}) {
     if (session.hidden || (isOnline() && !online.canEditSettings())) return;
     closeNumberInput();
     const settings = roomDraft?.settings || { ...draftSettings(), initialPositions, initialRoots, startingPointMode, rootMode };
-    const definition = !blank && (settings.boardDefinition || selectedTopologyDefinition());
+    const definition = !blank && settings.boardDefinition;
     editorSource = { settings: JSON.parse(JSON.stringify(settings)), ordinary: !definition, room: roomDraft, generation: cabinGeneration };
     editorPlayer = playerIds(settings.playerCount)[0]; editorTool = definition ? 'root' : blank ? 'contour' : 'root';
     editorRing = null; editorPage = 0; editorMoveFrom = null; editorMessage = ''; editorZoom = 1; editorPan = { x: 0, y: 0 };
@@ -626,6 +633,13 @@ export function createApp(platform, config = {}) {
       ctx.strokeStyle = THEME.border; ctx.lineWidth = 1; ctx.stroke();
     }
   }
+  // Keep partially visible controls interactive, but never dispatch outside the sheet.
+  function visibleRegion(item) {
+    if (!clipArea) return item;
+    const top = Math.max(item.y, clipArea.y), bottom = Math.min(item.y + item.height, clipArea.y + clipArea.height);
+    if (bottom <= top) return null;
+    return top === item.y && bottom === item.y + item.height ? item : { ...item, y: top, height: bottom - top, clipped: true };
+  }
   function button(id, title, x, y, w, action, { primary = false, disabled = false, height = 48, font = language === 'en' ? 14 : 16, danger = false } = {}) {
     const pressed = !disabled && startTouch && !startTouch.moved
       && startTouch.x >= x && startTouch.x <= x + w && startTouch.y >= y && startTouch.y <= y + height;
@@ -649,7 +663,8 @@ export function createApp(platform, config = {}) {
     lines.slice(0, 2).forEach((value, index) => text(value, x + w / 2,
       y + height / 2 + (Math.min(2, lines.length) === 2 ? (index - 0.5) * (font + 3) : 0), font,
       state.text, 'center'));
-    if (!clipArea || y >= clipArea.y && y + height <= clipArea.y + clipArea.height) buttons.push({ id, x, y, width: w, height, action, disabled });
+    const hit = visibleRegion({ id, x, y, width: w, height, action, disabled });
+    if (hit) buttons.push(hit);
   }
   function slider(id, title, value, min, max, x, y, width, change, disabled = false) {
     text(`${title} · ${value}`, x, y + 9, 14, disabled ? '#8194ae' : THEME.ink);
@@ -663,7 +678,8 @@ export function createApp(platform, config = {}) {
     rect(knob - 11, y + 29, 22, 22, 11, disabled ? '#4d6788' : '#eaf2ff');
     const item = { id, x: trackX, y: y + 20, width: trackWidth, height: 42, disabled,
       action: () => {}, set: point => change(Math.max(min, Math.min(max, Math.round(min + (point - trackX - 12) / (trackWidth - 24) * (max - min))))) };
-    if (!clipArea || item.y >= clipArea.y && item.y + item.height <= clipArea.y + clipArea.height) { buttons.push(item); sliders.push(item); }
+    const hit = visibleRegion(item);
+    if (hit) { buttons.push(hit); sliders.push(hit); }
   }
   function numberField(field) {
     const { id, x, y, width, enabled, disabled, onToggle, onFocus } = field;
@@ -675,12 +691,27 @@ export function createApp(platform, config = {}) {
       onFocus, { height: 44, font: 18, disabled });
     if (active && numberEditing.error) text(numberEditing.error, x + width, y + 47, 10, '#ff938d', 'right');
   }
+  function tapOrderTile(player) {
+    const order = currentTurnOrder(), source = orderArmed;
+    orderArmed = null;
+    if (source && source !== player && order.includes(source)) {
+      const next = order.filter(p => p !== source);
+      next.splice(order.indexOf(player), 0, source); setTurnOrder(next); return;
+    }
+    if (!source && order.includes(player)) orderArmed = player;
+    redraw();
+  }
   function orderStrip(options) {
-    const result = drawTurnOrderStrip({ text, rect }, options);
-    orderRegions = result.regions.filter(item => !clipArea || item.y >= clipArea.y && item.y + item.height <= clipArea.y + clipArea.height)
-      .map(item => ({ ...item, disabled: options.disabled, order: [...options.order] }));
-    for (const item of orderRegions) buttons.push({ id: `order-${item.player}`, ...item, action: () => { orderArmed = item.player; redraw(); }, disabled: options.disabled });
+    const result = drawTurnOrderStrip({ text, rect, ctx }, { ...options, selected: orderDrag?.player || orderArmed });
+    orderRegions = result.regions.map((item, slot) => visibleRegion({ ...item, slot, disabled: options.disabled })).filter(Boolean);
+    for (const item of orderRegions) buttons.push({ id: 'order-' + item.player, ...item, order: [...options.order], action: () => tapOrderTile(item.player) });
     return result;
+  }
+  const orderSlotAt = p => p && orderRegions.find(item => !item.disabled && p.clientX >= item.x && p.clientX <= item.x + item.width
+    && p.clientY >= item.y && p.clientY <= item.y + item.height);
+  function previewOrder(drag, slot) {
+    if (slot === undefined) return drag.original;
+    const next = drag.original.filter(p => p !== drag.player); next.splice(slot, 0, drag.player); return next;
   }
   function seekBar(id, value, max, x, y, width, change, disabled) {
     const shown = replaySeekDraft ?? value, trackWidth = Math.max(1, width - 24);
@@ -858,8 +889,8 @@ export function createApp(platform, config = {}) {
       }
       const footer = h - metrics.bottom - 50, toolbarY = footer - 97;
       boardRect = { x: 24, y: editorTop, width: w - 48, height: Math.max(48, toolbarY - editorTop - 9) };
-      if (source.ordinaryRoots) {
-        const roots = source.ordinaryRoots, ids = seats, extent = source.boardShape === 'hexagon' ? 2 * source.gridSize - 1 : source.gridSize;
+      if (editorSource.ordinaryRoots) {
+        const roots = editorSource.ordinaryRoots, ids = seats, extent = source.boardShape === 'hexagon' ? 2 * source.gridSize - 1 : source.gridSize;
         const matrix = Array.from({ length: extent }, () => Array(extent).fill(0));
         ids.forEach((player, i) => roots[player].forEach(([x, y]) => { matrix[y][x] = i * 2 + 1; }));
         layout = boardLayout(source.gridSize, boardRect, source.playerCount, source.boardShape);
@@ -888,10 +919,10 @@ export function createApp(platform, config = {}) {
         button('editor-add-seam', en ? 'Pair selected edges' : '粘合所选两边', 32 + (w - 56) / 2, toolbarY, (w - 56) / 2,
           () => adoptEditor(addSelectedTopologySeam(setup)), { height: 38, font: 13, disabled: setup.selectedBoundaryOccurrenceIds?.length !== 2 });
       } else {
-        const countText = source.ordinaryRoots ? seats.map(p => source.ordinaryRoots[p].length).join(' / ')
+        const countText = editorSource.ordinaryRoots ? seats.map(p => editorSource.ordinaryRoots[p].length).join(' / ')
           : seats.map(p => topologyStartingRoots(setup.compiled || {})[p]?.length || 0).join(' / ');
         wrap(`${en ? 'Roots by colour' : '各方起点数'} · ${countText}`, 24, toolbarY + 14, w - 48, 13, THEME.muted, 2);
-        if (source.ordinary) wrap(en ? 'Tap an existing root to select it, then tap its new position.' : '点击已有起点选中，再点新位置移动；普通棋盘保留原规则。', 24, toolbarY + 54, w - 48, 12, THEME.muted, 2);
+        if (editorSource.ordinary) wrap(en ? 'Tap an existing root to select it, then tap its new position.' : '点击已有起点选中，再点新位置移动；普通棋盘保留原规则。', 24, toolbarY + 54, w - 48, 12, THEME.muted, 2);
         else button('editor-random-roots', en ? 'Random roots' : '随机起点', 24, toolbarY + 44, w - 48,
           () => adoptEditor(changeTopologyStarts(setup, { mode: 'random', playerCount: source.playerCount })), { height: 37, font: 13, disabled: !setup.compiled });
       }
@@ -1354,6 +1385,7 @@ export function createApp(platform, config = {}) {
     if (cabin || scene === 'home') {
       const active = scene === 'home' ? 'board' : cabin;
       buttons = buttons.filter(item => item.id.startsWith('cabin-') || item.id === 'account-avatar');
+      sliders = []; // No dragging the replay bar underneath an open cabin.
       const area = drawCabinFrame(cabinUi, active, closeCabin);
       layout = null; boardRect = null; scrollArea = area; clipArea = area;
       ctx.save(); ctx.beginPath(); ctx.rect(area.x, area.y, area.width, area.height); ctx.clip();
@@ -1368,8 +1400,8 @@ export function createApp(platform, config = {}) {
         boardShape: boardDraft?.boardShape || (selectedTopologyDefinition() ? 'custom' : boardShape),
         rootMode: boardDraft?.rootMode || rootMode,
         startingPointMode: boardDraft?.startingPointMode || startingPointMode,
-        turnOrder: orderDrag?.preview || currentTurnOrder(), invalidTurnOrder: boardDraft ? Boolean(boardDraft.invalidTurnOrder) : invalidTurnOrder,
-        topologyExpanded, topologyPreset: roomDraft ? roomDraft.topologyPreset || null : topologyPreset, topologySelected: Boolean(boardDraft?.boardDefinition || selectedTopologyDefinition()),
+        turnOrder: orderDrag?.preview || currentTurnOrder(), selectedOrderPlayer: orderArmed, invalidTurnOrder: boardDraft ? Boolean(boardDraft.invalidTurnOrder) : invalidTurnOrder,
+        topologyExpanded, topologyPreset: roomDraft ? roomDraft.topologyPreset || null : topologyPreset, topologySelected: Boolean(boardDraft ? boardDraft.boardDefinition : selectedTopologyDefinition()),
         startPlayer: boardDraft?.startPlayer || startPlayer, controllers: roomDraft?.controllers || online.room?.aiControllers || draftControllers(),
         playOptions: boardDraft ? normalizePlayOptions(boardDraft) : playOptions,
         compatibleProfiles: (boardDraft || draftSettings()).rulesVersion === 'surface-v1' ? ['human', 'topology-generic'] : controllerChoices(boardDraft || draftSettings()),
@@ -1421,7 +1453,8 @@ export function createApp(platform, config = {}) {
           else { preparedStarts = null; startingPointMode = value; initialPositions = null; initialRoots = null; persistPreferences(); } },
         size: value => {
           const previousSize = size;
-          const preset = roomDraft?.topologyPreset || topologyPreset, selected = roomDraft ? roomDraft.settings.boardDefinition : selectedTopologyDefinition();
+          const preset = roomDraft ? roomDraft.topologyPreset : topologyPreset;
+          const selected = roomDraft ? roomDraft.settings.boardDefinition : selectedTopologyDefinition();
           if (roomDraft) editRoomDraft({ gridSize: value });
           else { size = value; }
           if (selected && preset && !['custom', 'random'].includes(preset)) { selectTopologyPreset(preset); return; }
@@ -1565,7 +1598,9 @@ export function createApp(platform, config = {}) {
           if (profile && valid()) await saveWechatProfile(profile, valid);
         }
       }
-      if (action === 'privacyContract') await platform.openPrivacyContract?.();
+      if (action === 'privacyContract' && !await platform.openPrivacyContract?.() && valid()) {
+        await platform.message(language === 'en' ? 'The WeChat privacy guide could not be opened in this environment.' : '当前环境无法打开微信隐私指引。');
+      }
       if (action === 'wechat') {
         if (profileError) throw profileError;
         const profile = wechatProfile || await platform.getAuthorizedUserInfo?.();
@@ -2145,8 +2180,16 @@ export function createApp(platform, config = {}) {
       if (choice === 'resign' && session.canPlay() && await platform.confirm(label('confirmResign')) && valid()) await session.act({ type: 'resign', player: session.snapshot.currentPlayer });
     } finally { releaseClock(); }
   }
+  function buttonAt(x, y) {
+    for (let i = buttons.length - 1; i >= 0; i--) {
+      const b = buttons[i];
+      if (x >= b.x && y >= b.y && x <= b.x + b.width && y <= b.y + b.height) return b;
+    }
+    return null;
+  }
   function tap(x, y) {
-    const hit = [...buttons].reverse().find((b) => x >= b.x && y >= b.y && x <= b.x + b.width && y <= b.y + b.height);
+    const hit = buttonAt(x, y);
+    if (orderArmed && !hit?.id.startsWith('order-')) { orderArmed = null; redraw(); }
     if (numberEditing && hit?.id !== numberEditing.id) closeNumberInput(true);
     if (hit) {
       if (hit.set) { if (!hit.disabled) { hit.set(x); hit.commit?.(); } return; }
@@ -2209,17 +2252,18 @@ export function createApp(platform, config = {}) {
       return;
     }
     const p = event.touches?.length === 1 && event.touches[0];
-    const orderHit = p && orderRegions.find(item => !item.disabled && p.clientX >= item.x && p.clientX <= item.x + item.width
-      && p.clientY >= item.y && p.clientY <= item.y + item.height);
+    if (!p && orderDrag) { orderArmed = null; orderDrag = null; redraw(); }
+    const orderHit = orderSlotAt(p);
     if (orderHit && currentView()) {
       closeNumberInput();
-      orderDrag = { player: orderHit.player, preview: [...orderHit.order], generation: cabinGeneration, draft: roomDraft, view,
-        armed: orderArmed === orderHit.player, time: Date.now() };
-      startTouch = { x: p.clientX, y: p.clientY, moved: false, view, cabinEpoch: cabinGeneration,
-        scroll: cabinScroll, order: true };
-      return;
+      const original = currentTurnOrder();
+      orderDrag = { player: orderHit.player, original, preview: original, generation: cabinGeneration, draft: roomDraft, originSlot: orderHit.slot };
+      startTouch = { x: p.clientX, y: p.clientY, moved: false, view, cabinEpoch: cabinGeneration, scroll: cabinScroll, order: true };
+      redraw(); return;
     }
+    const pressed = p && buttonAt(p.clientX, p.clientY);
     startTouch = p && currentView() ? { x: p.clientX, y: p.clientY, moved: false, view,
+      buttonId: pressed?.id, disabled: pressed?.disabled,
       scroll: scrollArea && p.clientX >= scrollArea.x && p.clientX <= scrollArea.x + scrollArea.width
         && p.clientY >= scrollArea.y && p.clientY <= scrollArea.y + scrollArea.height ? cabinScroll : null,
       slider: sliders.find(item => !item.disabled && p.clientX >= item.x && p.clientX <= item.x + item.width && p.clientY >= item.y && p.clientY <= item.y + item.height),
@@ -2229,8 +2273,7 @@ export function createApp(platform, config = {}) {
       editorPan: scene === 'board-editor' && editorZoom > 1 && inBoard(p.clientX, p.clientY) ? { ...editorPan } : null,
       focus: zoomFocus && inBoard(p.clientX, p.clientY) ? [...zoomFocus] : null, layout } : null;
     if (startTouch?.cabin === 'battle' && startTouch.scroll !== null) userInfoControl?.hide();
-    if (startTouch && buttons.some(item => !item.disabled && p.clientX >= item.x && p.clientX <= item.x + item.width
-      && p.clientY >= item.y && p.clientY <= item.y + item.height)) redraw();
+    if (startTouch && pressed && !pressed.disabled) redraw();
   });
   platform.touchMove((event) => {
     const touch = startTouch;
@@ -2246,18 +2289,17 @@ export function createApp(platform, config = {}) {
     if (!p || !touch || !currentView() || touch.view !== view) { startTouch = null; return; }
     if (touch.order) {
       if (!orderDrag || orderDrag.generation !== cabinGeneration || orderDrag.draft !== roomDraft) { orderDrag = null; startTouch = null; return; }
-      const dx = p.clientX - touch.x, dy = p.clientY - touch.y;
-      if (!orderDrag.armed && Date.now() - orderDrag.time < 200 && Math.abs(dy) >= 8 && Math.abs(dy) > Math.abs(dx)) {
-        orderDrag = null; orderArmed = null; touch.order = false; touch.axis = 'y'; touch.moved = true;
-      } else {
+      if (!touch.moved && Math.hypot(p.clientX - touch.x, p.clientY - touch.y) < 8) return;
       touch.moved = true;
-      const target = orderRegions.find(item => p.clientX >= item.x && p.clientX <= item.x + item.width
-        && p.clientY >= item.y && p.clientY <= item.y + item.height);
-      if (target && target.player !== orderDrag.player) {
-        const next = [...orderDrag.preview], from = next.indexOf(orderDrag.player), to = next.indexOf(target.player);
-        next.splice(from, 1); next.splice(to, 0, orderDrag.player); orderDrag.preview = next; redraw();
-      }
-      return;
+      const target = orderSlotAt(p), dx = p.clientX - touch.x, dy = p.clientY - touch.y;
+      if (target && target.slot !== orderDrag.originSlot) orderDrag.crossed = true;
+      if (!target && !orderDrag.crossed && !orderArmed && Math.abs(dy) > 32 && Math.abs(dy) > Math.abs(dx)) {
+        // A swipe straight off the strip still scrolls the sheet on small phones.
+        orderDrag = null; touch.order = false; touch.axis = 'y';
+      } else {
+        const next = previewOrder(orderDrag, target?.slot);
+        if (next.some((player, index) => orderDrag.preview[index] !== player)) { orderDrag.preview = next; redraw(); }
+        return;
       }
     }
     const dx = p.clientX - touch.x, dy = p.clientY - touch.y;
@@ -2285,17 +2327,23 @@ export function createApp(platform, config = {}) {
     startTouch = null;
     if (touch?.order) {
       const drag = orderDrag; orderDrag = null;
-      if (drag && drag.generation === cabinGeneration && drag.draft === roomDraft && currentView() && touch.view === view) {
-        orderArmed = drag.player;
-        if (touch.moved && drag.preview.some((player, i) => player !== currentTurnOrder()[i])) setTurnOrder(drag.preview);
+      if (drag && !event.touches?.length && drag.generation === cabinGeneration && drag.draft === roomDraft && currentView() && touch.view === view) {
+        const target = orderSlotAt(p);
+        if (target && (touch.moved || Math.hypot(p.clientX - touch.x, p.clientY - touch.y) >= 8)) {
+          orderArmed = null;
+          const next = previewOrder(drag, target.slot);
+          if (next.some((player, i) => player !== drag.original[i])) setTurnOrder(next);
+        } else if (target) tapOrderTile(drag.player);
+        else orderArmed = null;
       }
       redraw(); return;
     }
-    if (touch?.cabin === 'battle' && touch.scroll !== null) redraw();
+    if (touch?.buttonId || touch?.cabin === 'battle' && touch.scroll !== null) redraw();
     if (p && touch?.slider?.commit && !event.touches?.length && currentView() && touch.view === view) {
       touch.slider.set(p.clientX); touch.slider.commit(); return;
     }
     if (p && touch && !event.touches?.length && !touch.moved && currentView() && touch.view === view
+      && touch.cabinEpoch === cabinGeneration && !touch.disabled && touch.buttonId === buttonAt(p.clientX, p.clientY)?.id
       && Math.hypot(p.clientX - touch.x, p.clientY - touch.y) < 14) tap(p.clientX, p.clientY);
   });
   platform.touchCancel(() => { orderArmed = null; orderDrag = null; startTouch = null; replaySeekDraft = null; redraw(); });
@@ -2369,7 +2417,7 @@ export function createApp(platform, config = {}) {
     redraw();
   });
   // Returned only to the caller; preview tests can inspect the same UI geometry.
-  return { get session() { return session; }, online, getButtons: () => buttons.map(({ action, ...rest }) => rest), getLayout: () => layout,
+  return { get session() { return session; }, online, getButtons: ({ includeClipped = false } = {}) => buttons.filter(b => includeClipped || !b.clipped).map(({ action, ...rest }) => rest), getLayout: () => layout,
     getStartPreview: () => scene === 'starts' && startPreviewRandom ? JSON.parse(JSON.stringify(startDraftRoots)) : null,
     getTopologyLayout: () => topologyDraftLayout ?? topologyPreviewLayout, getEditorLayout: () => editorLayout,
     getScene: () => scene, getCabin: () => scene === 'home' ? 'board' : cabin, tap, redraw, dispose: () => { closeNumberInput(); platform.numberKeyboard?.destroy?.(); orderDrag = null; clearTimeout(surface3dTimer); surface3dRenderer?.destroy(); surface3dRenderer = null; platform.disposeInput?.(); clearTimeout(roomClockTimer); clearEmote(); clearUserInfoControl(); if (typeof privacyAuthorization === 'function') privacyAuthorization(); else privacyAuthorization?.dispose?.(); disposed = true; stopNetworkListener?.(); guideImages.dispose(); appVisible = false; friendsGeneration++; helpGeneration++;
