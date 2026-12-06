@@ -47,7 +47,7 @@ export function drawReplayTransport(ui, state, actions, y) {
     actions.toggle, { height: 44, font: 12, primary: true,
       disabled: !state.playing && (state.busy || state.cursor >= state.total) });
   seekBar('replay-timeline', state.cursor, state.total, trackX, row, w - 48 - playWidth - speedWidth - 16,
-    actions.seek, state.busy || !state.total);
+    actions.seek, state.busy || !state.total, state.coordinate);
   button('replay-speed', `${Number((1000 / state.interval).toFixed(2))}×`, w - 24 - speedWidth, row, speedWidth,
     actions.speed, { height: 44, font: 14, disabled: state.busy });
 }
@@ -77,17 +77,17 @@ export function drawDisplayOptions(ui, state, actions) {
   ['territories', 'legalMoves', 'lastMove', 'coordinates', 'highContrast'].forEach((key, i) => {
     const x = i % 2 ? 32 + half : 24, y = start + Math.floor(i / 2) * 50;
     button(`display-${key}`, `${label(`display-${key}`)} · ${label(state[key] ? 'enabled' : 'disabled')}`,
-      x, y, i === 4 ? w - 48 : half, () => actions.change(key, !state[key]), { height: 44, font: 12 });
+      x, y, i === 4 ? w - 48 : half, () => actions.change(key, !state[key]), { height: 44, font: 12, option: true });
   });
   const presentation = state.presentation || { decorationLevel: 'full', motion: 'full' };
   const levels = ['full', 'quiet', 'off'];
   const levelLabel = en ? { full: 'Full', quiet: 'Quiet', off: 'Off' } : { full: '完整', quiet: '简约', off: '关闭' };
   button('display-decoration', `${en ? 'Geometry' : '几何装饰'} · ${levelLabel[presentation.decorationLevel]}`,
     24, start + 150, w - 48, () => actions.change('presentation', { ...presentation,
-      decorationLevel: levels[(levels.indexOf(presentation.decorationLevel) + 1) % levels.length] }), { height: 44, font: 14 });
+      decorationLevel: levels[(levels.indexOf(presentation.decorationLevel) + 1) % levels.length] }), { height: 44, font: 14, option: true });
   button('display-motion', `${en ? 'Motion' : '动态效果'} · ${en
     ? presentation.motion === 'reduced' ? 'Reduced' : 'Full' : presentation.motion === 'reduced' ? '减少' : '完整'}`,
     24, start + 200, w - 48, () => actions.change('presentation', { ...presentation,
-      motion: presentation.motion === 'reduced' ? 'full' : 'reduced' }), { height: 44, font: 14 });
+      motion: presentation.motion === 'reduced' ? 'full' : 'reduced' }), { height: 44, font: 14, option: true });
   button('display-back', label('back'), 24, h - bottom - 58, w - 48, actions.back, { primary: true });
 }

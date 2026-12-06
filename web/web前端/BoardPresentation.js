@@ -74,3 +74,59 @@ export function drawBoardSelection(ctx, point, radius, { pending = false } = {})
   ctx.strokeStyle = PRESENTATION_TOKENS.interaction.accent;
   ctx.stroke(); ctx.restore();
 }
+
+// The triangle incident to each cut edge identifies its exterior, including holes
+// and concave charts. The endpoint map independently determines arrow direction.
+export function drawSeamMarkers(ctx, viewBoard, projected, scale, color) {
+  const markers = projected.seamMarkers || [];
+  const labels = [];
+  if (!markers.length) return labels;
+  const copies = new Map(projected.pointCopies.map(copy => [copy.id, copy]));
+  const adjacent = new Map();
+  for (const { copyIds } of viewBoard.faces || []) {
+    for (let i = 0; i < copyIds.length; i++) {
+      const a = copyIds[i], b = copyIds[(i + 1) % copyIds.length];
+      let neighbors = adjacent.get(a);
+      if (!neighbors) adjacent.set(a, neighbors = new Map());
+      neighbors.set(b, copyIds[(i + 2) % copyIds.length]);
+    }
+  }
+  ctx.save();
+  ctx.fillStyle = ctx.strokeStyle = color;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const font = Math.max(9, Math.min(13, scale * 0.31));
+  ctx.font = `bold ${font}px sans-serif`;
+  ctx.lineWidth = Math.max(1, Math.min(2, scale * 0.05));
+  for (const [index, marker] of markers.entries()) {
+    const [a, b, c, d] = marker.anchors;
+    const reverse = marker.endpointMap?.[0] === 1;
+    for (const [from, to] of [[a, b], reverse ? [d, c] : [c, d]]) {
+      if (!from || !to || !copies.has(from.copyId) || !copies.has(to.copyId)) continue;
+      const [x, y] = from.point, dx = to.point[0] - x, dy = to.point[1] - y;
+      const length = Math.hypot(dx, dy);
+      if (!length) continue;
+      const ux = dx / length, uy = dy / length;
+      const third = copies.get(adjacent.get(from.copyId)?.get(to.copyId) ?? adjacent.get(to.copyId)?.get(from.copyId));
+      const sign = third && (third.x - x) * uy - (third.y - y) * ux > 0 ? -1 : 1;
+      const nx = uy * sign, ny = -ux * sign;
+      const offset = Math.max(9, Math.min(16, length * 0.44));
+      const mx = x + dx / 2 + nx * offset, my = y + dy / 2 + ny * offset;
+      const half = Math.min(9, length * 0.29), head = Math.min(4, half);
+      const tipX = mx + ux * half, tipY = my + uy * half;
+      ctx.beginPath();
+      ctx.moveTo(mx - ux * half, my - uy * half); ctx.lineTo(tipX, tipY);
+      ctx.lineTo(tipX - ux * head - uy * head * 0.65, tipY - uy * head + ux * head * 0.65);
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(tipX - ux * head + uy * head * 0.65, tipY - uy * head - ux * head * 0.65);
+      ctx.stroke();
+      const label = String(index + 1), width = ctx.measureText?.(label)?.width || label.length * font * 0.65;
+      const clearance = Math.abs(nx) * width / 2 + Math.abs(ny) * font / 2 + 5;
+      const lx = mx + nx * clearance, ly = my + ny * clearance;
+      ctx.fillText?.(label, lx, ly);
+      labels.push({ x: lx, y: ly, hw: width / 2 + 2, hh: font / 2 + 2 },
+        { x: mx, y: my, hw: Math.abs(ux) * half + head, hh: Math.abs(uy) * half + head });
+    }
+  }
+  ctx.restore();
+  return labels;
+}

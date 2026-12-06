@@ -7,7 +7,7 @@ import {
   isBoardPoint,
 } from "./GameEngine.js?v=20261029-unified-r1";
 import { GEOMETRIC_RENDERER_THEME, PRESENTATION_TOKENS } from './PresentationTokens.js?v=20261114-geometric-space-r1';
-import { normalizeBoardPresentation, drawBoardDrafting, drawBoardSelection } from './BoardPresentation.js?v=20261114-geometric-space-r1';
+import { normalizeBoardPresentation, drawBoardDrafting, drawBoardSelection, drawSeamMarkers } from './BoardPresentation.js?v=20261114-geometric-space-r1';
 
 const SQRT3_OVER_2 = Math.sqrt(3) / 2;
 const TOPOLOGY_BOARD_VIEW_RUNTIME = Symbol.for("lifeline.topology-board-view-runtime.v1");
@@ -485,7 +485,7 @@ export class Renderer {
     const cachedLayout = this._renderCaches.get("topology-layout");
     if (cachedLayout?.key === layoutKey) return cachedLayout.value;
 
-    const outerPadding = Math.max(12, Math.min(cssWidth, boardHeight) * this.paddingRatio);
+    const outerPadding = Math.max(24, Math.min(cssWidth, boardHeight) * this.paddingRatio);
     const usableWidth = Math.max(1, cssWidth - outerPadding * 2);
     const usableHeight = Math.max(1, boardHeight - outerPadding * 2);
     const logicalWidth = Math.max(1, maxNX - minNX);
@@ -655,40 +655,7 @@ export class Renderer {
     }
     ctx.fill();
 
-    for (const [markerIndex, marker] of (projection.projected.seamMarkers ?? []).entries()) {
-      const anchors = marker.anchors ?? [];
-      if (anchors.length < 4) continue;
-      ctx.save();
-      ctx.strokeStyle = this.theme.outline;
-      ctx.fillStyle = this.theme.outline;
-      ctx.lineWidth = Math.max(1.5, layout.guideLineWidth * 1.5);
-      const endpointMap = marker.endpointMap ?? [0, 1];
-      for (const [from, to] of [[anchors[0], anchors[1]], [anchors[2 + endpointMap[0]], anchors[2 + endpointMap[1]]]]) {
-        if (projection.visibleCopyIds && (!projection.visibleCopyIds.has(from.copyId) || !projection.visibleCopyIds.has(to.copyId))) continue;
-        const [x, y] = from.point;
-        const [endX, endY] = to.point;
-        const dx = endX - x, dy = endY - y;
-        const length = Math.hypot(dx, dy) || 1;
-        const ux = dx / length, uy = dy / length;
-        ctx.setLineDash([Math.max(3, layout.scale * 0.08), Math.max(2, layout.scale * 0.05)]);
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(endX, endY);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        const arrowX = x + dx * 0.65, arrowY = y + dy * 0.65;
-        const arrowSize = Math.max(4, Math.min(9, length * 0.18));
-        ctx.beginPath();
-        ctx.moveTo(arrowX, arrowY);
-        ctx.lineTo(arrowX - ux * arrowSize - uy * arrowSize * 0.55, arrowY - uy * arrowSize + ux * arrowSize * 0.55);
-        ctx.moveTo(arrowX, arrowY);
-        ctx.lineTo(arrowX - ux * arrowSize + uy * arrowSize * 0.55, arrowY - uy * arrowSize - ux * arrowSize * 0.55);
-        ctx.stroke();
-        ctx.font = "bold " + Math.max(10, layout.scale * 0.12) + "px sans-serif";
-        ctx.fillText(String(markerIndex + 1), (x + endX) / 2 + uy * 10, (y + endY) / 2 - ux * 10);
-      }
-      ctx.restore();
-    }
+    drawSeamMarkers(ctx, projection.viewBoard, projection.projected, layout.scale, this.theme.outline);
   }
 
   _ensureTopologyStaticLayer(snapshot, projection, layout) {

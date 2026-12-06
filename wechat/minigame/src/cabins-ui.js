@@ -29,17 +29,18 @@ export function drawCabinFrame(ui, active, close) {
 export function drawBoardCabin(ui, area, state, actions) {
   const { button, text, label, slider } = ui, en = ui.language === 'en';
   const half = (area.width - 8) / 2, x = area.x; let y = area.y;
-  const pair = (a, b) => {
+  const pair = (a, b, option = false) => {
     for (const [index, item] of [a, b].entries()) if (item) button(item[0], item[1], x + index * (half + 8), y, half,
-      item[2], { height: 44, font: 14, disabled: Boolean(item[3]), primary: Boolean(item[4]) });
+      item[2], { height: 44, font: 14, disabled: Boolean(item[3]), primary: Boolean(item[4]), option });
     y += 54;
   };
+  const optionPair = (a, b) => pair(a, b, true);
   const group = title => { text(title, x + 2, y + 13, 15, CABIN_COLORS.ink, 'left', 'bold'); y += 32; };
   if (state.buildVersion) {
     text(`${en ? 'Version' : '版本'} ${state.buildVersion}`, x + 2, y + 12, 12, CABIN_COLORS.muted);
     y += 26;
   }
-  pair(['language', en ? 'Language · English' : '语言 · 中文', actions.language],
+  optionPair(['language', en ? 'Language · English' : '语言 · 中文', actions.language],
     ['terminology', en ? `Terms · ${state.terminology === 'war' ? 'Story' : 'Math'}` : `术语 · ${state.terminology === 'war' ? '战争' : '数学'}`, actions.terminology]);
   const humanOnly = Boolean(state.roomSetup && state.boardShape === 'custom');
   if (state.roomSetup) {
@@ -64,7 +65,7 @@ export function drawBoardCabin(ui, area, state, actions) {
     const name = actions.playerLabel(player), profile = state.controllers[player] || 'human';
     const incompatible = state.compatibleProfiles && !state.compatibleProfiles.includes(profile);
     button(`controller-${player}`, `${name} · ${label(`controller-${profile}`)}${incompatible ? (en ? ' · choose again' : ' · 请重选') : ''}`,
-      x, y, area.width, () => actions.controller(player), { height: 44, font: 14, disabled: onlineLocked || humanOnly }); y += 50;
+      x, y, area.width, () => actions.controller(player), { height: 44, font: 14, disabled: onlineLocked || humanOnly, option: true }); y += 50;
   }
   group(en ? 'Turn order' : '行动顺序');
   const order = Array.isArray(state.turnOrder) ? state.turnOrder : players;
@@ -121,12 +122,12 @@ export function drawBoardCabin(ui, area, state, actions) {
     if (stateText) y += ui.wrap(stateText, x, y + 4, area.width, 13, CABIN_COLORS.muted, 2) + 12;
   }
   group(en ? 'Board & match' : '棋盘与对局');
-  pair(['shape-triangle', en ? 'Triangle' : '三角形', () => actions.shape('triangle'), onlineLocked, state.boardShape === 'triangle'],
+  optionPair(['shape-triangle', en ? 'Triangle' : '三角形', () => actions.shape('triangle'), onlineLocked, state.boardShape === 'triangle'],
     ['shape-hexagon', en ? 'Hexagon' : '六边形', () => actions.shape('hexagon'), onlineLocked, state.boardShape === 'hexagon']);
-  pair(['shape-diamond', en ? 'Diamond' : '菱形', () => actions.shape('diamond'), onlineLocked, state.boardShape === 'diamond'],
+  optionPair(['shape-diamond', en ? 'Diamond' : '菱形', () => actions.shape('diamond'), onlineLocked, state.boardShape === 'diamond'],
     ['topology-setup', en ? `Topology boards${state.topologyExpanded ? ' ▴' : ' ▾'}` : `拓扑棋盘${state.topologyExpanded ? ' ▴' : ' ▾'}`, actions.topology,
       onlineLocked || typeof actions.topology !== 'function', state.boardShape === 'custom']);
-  pair(['topology-random', en ? 'Random map' : '随机地图', actions.randomTopology || actions.randomMap,
+  optionPair(['topology-random', en ? 'Random map' : '随机地图', actions.randomTopology || actions.randomMap,
     onlineLocked || typeof (actions.randomTopology || actions.randomMap) !== 'function', state.topologyPreset === 'random'],
   ['topology-custom', en ? 'Custom board' : '自定义棋盘', actions.customBoard || actions.topologyCustom || (() => actions.startingPoints('custom')),
     onlineLocked, state.boardShape === 'custom' && !state.topologyPreset || state.startingPointMode === 'custom']);
@@ -142,18 +143,18 @@ export function drawBoardCabin(ui, area, state, actions) {
       const [nameA, labelA] = presets[i], [nameB, labelB] = presets[i + 1] || [];
       const selectedA = state.topologyPreset === nameA;
       const selectedB = nameB && (state.topologyPreset === nameB);
-      pair([`topology-${nameA}`, labelA, () => actions.preset(nameA), onlineLocked || typeof actions.preset !== 'function', selectedA],
+      optionPair([`topology-${nameA}`, labelA, () => actions.preset(nameA), onlineLocked || typeof actions.preset !== 'function', selectedA],
         nameB ? [`topology-${nameB}`, labelB, () => actions.preset(nameB), onlineLocked || typeof actions.preset !== 'function', selectedB] : null);
     }
   }
   slider('board-size', en ? 'Points per side' : '棋盘边长', state.size, 5, 15, x, y, area.width, actions.size, onlineLocked); y += 72;
   const explicitStartsRequired = requiresExplicitStartingPoints(state.playerCount, state.boardShape);
-  pair(['starts-default', en ? 'Default roots' : '默认起点', () => actions.startingPoints('default'), onlineLocked || explicitStartsRequired, state.startingPointMode === 'default'],
+  optionPair(['starts-default', en ? 'Default roots' : '默认起点', () => actions.startingPoints('default'), onlineLocked || explicitStartsRequired, state.startingPointMode === 'default'],
     ['starts-random', en ? 'Random roots' : '随机起点', () => actions.startingPoints('random'), onlineLocked, state.startingPointMode === 'random']);
   button('root-add', state.rootMode === 'add' ? (en ? '✓ Add extra starting point' : '✓ 增设起点') : (en ? 'Add extra starting point' : '增设起点'),
     x, y, area.width, () => actions.rootMode(state.rootMode === 'add' ? 'classic' : 'add'),
     { height: 42, font: 13, disabled: onlineLocked || state.playerCount !== 2 || Boolean(state.topologySelected) || state.boardShape === 'custom',
-      primary: state.rootMode === 'add' }); y += 50;
+      primary: state.rootMode === 'add', option: true }); y += 50;
   const numberField = (id, title, value, min, max, enabledKey, valueKey) => {
     const onToggle = () => actions.option(enabledKey, !state.playOptions[enabledKey]);
     const onChange = raw => actions.changeNumber?.(valueKey, raw);
@@ -164,7 +165,7 @@ export function drawBoardCabin(ui, area, state, actions) {
     else {
       const half = (area.width - 8) / 2;
       button(`${id}-enabled`, `${title} · ${field.enabled ? (en ? 'On' : '开') : (en ? 'Off' : '关')}`,
-        x, y, half, onToggle, { height: 44, font: 13, disabled: onlineLocked, primary: field.enabled });
+        x, y, half, onToggle, { height: 44, font: 13, disabled: onlineLocked, primary: field.enabled, option: true });
       button(id, `${value}`, x + half + 8, y, half, field.onFocus, { height: 44, font: 15, disabled: onlineLocked });
     }
     y += 52;

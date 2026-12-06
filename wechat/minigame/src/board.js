@@ -1,3 +1,4 @@
+import { drawGridCoordinates } from './board-coordinates.js';
 import { DEFAULT_DISPLAY, PLAYER_COLORS, PLAYER_CONTRAST_COLORS } from './display.js';
 import { getBoardPositions, getBoardVertices, isBoardPoint, resolveBoardShape, resolveInitialPositions, PLAYER_ORDER } from './core.js';
 import { PRESENTATION_TOKENS } from '../../../web/web前端/PresentationTokens.js';
@@ -17,7 +18,7 @@ export function boardLayout(size, rect, playerCount = 2, boardShape) {
   const bounds = boardBounds(size, playerCount, boardShape), verticalSign = boardShape === 'hexagon' ? 1 : -1;
   const spacing = Math.min(rect.width / (bounds.maxX - bounds.minX), rect.height / (bounds.maxY - bounds.minY));
   const width = spacing * (bounds.maxX - bounds.minX), height = spacing * (bounds.maxY - bounds.minY);
-  return { size, playerCount, boardShape, verticalSign, spacing, width, height,
+  return { rect, size, playerCount, boardShape, verticalSign, spacing, width, height,
     left: rect.x + (rect.width - width) / 2 - bounds.minX * spacing,
     bottom: boardShape === 'hexagon' ? rect.y + (rect.height - height) / 2 - bounds.minY * spacing
       : boardShape === 'diamond' ? rect.y + (rect.height + height) / 2 + bounds.minY * spacing
@@ -54,7 +55,7 @@ function clampFocus([x, y], size, playerCount = 2, boardShape) {
 export function focusBoardLayout(size, rect, focus, spacing = 44, playerCount = 2, boardShape) {
   boardShape = resolveBoardShape(playerCount, boardShape);
   const [x, y] = clampFocus(focus, size, playerCount, boardShape), bounds = boardBounds(size, playerCount, boardShape), verticalSign = boardShape === 'hexagon' ? 1 : -1;
-  return { size, playerCount, boardShape, verticalSign, spacing, width: spacing * (bounds.maxX - bounds.minX), height: spacing * (bounds.maxY - bounds.minY), focus: [x, y],
+  return { rect, size, playerCount, boardShape, verticalSign, spacing, width: spacing * (bounds.maxX - bounds.minX), height: spacing * (bounds.maxY - bounds.minY), focus: [x, y],
     left: rect.x + rect.width / 2 - (x + y / 2) * spacing,
     bottom: rect.y + rect.height / 2 - verticalSign * y * spacing * SQRT3_OVER_2 };
 }
@@ -122,7 +123,7 @@ function circle(ctx, point, radius, color, outline = null) {
   if (outline) { ctx.strokeStyle = outline; ctx.lineWidth = 2; ctx.stroke(); }
 }
 
-function drawStartingPoints(ctx, snapshot, layout) {
+function drawStartingPoints(ctx, snapshot, layout, rootPoints) {
   // Roots are part of the saved position, not the current pieces. Reading them
   // on every draw keeps random/custom games, replay and setup previews aligned.
   const fallback = snapshot.initialPositions || resolveInitialPositions(layout.size, snapshot.players.length, undefined, layout.boardShape);
@@ -136,6 +137,7 @@ function drawStartingPoints(ctx, snapshot, layout) {
     const roots = Array.isArray(starts[player]?.[0]) ? starts[player] : [starts[player]];
     for (const start of roots) {
     if (!Array.isArray(start) || !isBoardPoint(start, layout.size, snapshot.players.length, layout.boardShape)) continue;
+    rootPoints?.add(start.join(','));
     const p = toScreen(start, layout);
     // A light separator remains visible over territories and edges; a dark
     // numbered core identifies the seat without depending on its hue. Keep the
@@ -149,7 +151,7 @@ function drawStartingPoints(ctx, snapshot, layout) {
   ctx.restore();
 }
 
-export function drawBoard(ctx, snapshot, layout, { selected, hint, target, blocked, lastMove, lastMoves, effects, display = DEFAULT_DISPLAY } = {}) {
+export function drawBoard(ctx, snapshot, layout, { selected, hint, target, blocked, lastMove, lastMoves, effects, display = DEFAULT_DISPLAY, labelBounds = layout.rect } = {}) {
   const colors = display.highContrast ? CONTRAST_COLORS : COLORS;
   const geometry = screenGeometry(layout), corners = geometry.vertices;
   const point = p => toScreen(p, layout);
@@ -215,13 +217,19 @@ export function drawBoard(ctx, snapshot, layout, { selected, hint, target, block
       }
     }
   }));
-  drawStartingPoints(ctx, snapshot, layout);
-  if (display.coordinates && layout.spacing >= 38) {
-    ctx.save(); ctx.font = '9px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#526759';
-    for (const [x, y] of geometry.points) {
-      const p = point([x, y]); ctx.fillText(`${x},${y}`, p[0], p[1] + 14);
-    }
-    ctx.restore();
+  const rootPoints = display.coordinates ? new Set() : null;
+  drawStartingPoints(ctx, snapshot, layout, rootPoints);
+  if (display.coordinates) {
+    const focused = new Set([selected, hint, target].filter(Boolean).map(p => p.join(',')));
+    const points = geometry.points.map(coordinate => {
+      const [gx, gy] = coordinate, [x, y] = geometry.pointRows[gy][gx];
+      const key = coordinate.join(','), focus = focused.has(key);
+      const radius = focus ? Math.max(8, Math.min(16, layout.spacing * 0.34)) + 8
+        : rootPoints.has(key) ? Math.min(12.5, layout.spacing * 0.48) + 1
+        : NODE_PLAYERS[snapshot.boardMatrix[gy]?.[gx]] ? 9 : 3;
+      return { x, y, coordinate, radius, focus };
+    });
+    drawGridCoordinates(ctx, points, layout.spacing, labelBounds);
   }
   const markedPoints = lastMoves ? Object.entries(lastMoves).filter(([player, [x, y]]) => snapshot.players.includes(player)
     && !(snapshot.resignedPlayers || []).includes(player) && snapshot.boardMatrix[y]?.[x] === PLAYER_ORDER.indexOf(player) * 2 + 1)

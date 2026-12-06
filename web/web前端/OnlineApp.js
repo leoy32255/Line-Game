@@ -662,6 +662,32 @@ const ScorePanel = {
   `,
 };
 
+function showBoardOptionFeedback(event) {
+  const button = event.target.closest("button.board-choice-option, #board-shape button, #language-select button, #ui-style-select button");
+  if (!button || button.matches(":disabled, [aria-disabled=true]") || button.closest(".board-replays")) return;
+
+  const pointer = event.type === "pointerdown";
+  if (pointer) {
+    if (!event.isPrimary || event.button !== 0) return;
+    const rect = button.getBoundingClientRect();
+    const x = event.clientX - rect.left - button.clientLeft;
+    const y = event.clientY - rect.top - button.clientTop;
+    const radius = Math.hypot(Math.max(x, button.clientWidth - x), Math.max(y, button.clientHeight - y));
+    button.style.setProperty("--ripple-x", x + "px");
+    button.style.setProperty("--ripple-y", y + "px");
+    button.style.setProperty("--ripple-size", radius * 2 + "px");
+  } else if (event.repeat || (event.key !== "Enter" && event.key !== " ")) {
+    return;
+  }
+
+  if (button.hasAttribute("data-option-feedback")) {
+    button.removeAttribute("data-option-feedback");
+    // Repeated presses restart the pseudo-element animation at the new contact point.
+    void button.offsetWidth;
+  }
+  button.dataset.optionFeedback = pointer ? "ripple" : "tint";
+}
+
 const SetupPanel = {
   name: "SetupPanel",
   components: { ContributionPanel, LocalPlayerSetup, StartingPointSetup, TurnOrderSetup },
@@ -762,7 +788,7 @@ const SetupPanel = {
     const shapeLabel = computed(() => ({ triangle: texts.value.triangleBoard, hexagon: texts.value.hexagonBoard,
       diamond: texts.value.diamondBoard ?? (zh.value ? "菱形" : "Diamond"), custom: zh.value ? "拓扑棋盘" : "Topology" })[props.boardShape]);
     return {
-      texts, zh, replayFields, shapeLabel,
+      texts, zh, replayFields, shapeLabel, showBoardOptionFeedback,
       firstPlayer: computed(() => formatAppPlayerName(props.turnOrder[0] ?? props.startPlayer, props.language, props.uiStyle)),
       contributionSupported: computed(() => supportsContributionActors(localMatchActors(props.localPlayers, props.playerCount, props.gridSize, props.boardShape), {
         rulesVersion: "territory-v3", playerCount: props.playerCount, gridSize: props.gridSize, boardShape: props.boardShape,
@@ -797,7 +823,8 @@ const SetupPanel = {
           <small v-else-if="localStarted && aiAvailable && !roomSetupOpen && !replayMode">{{ zh ? '开始新局将替换当前对局。' : 'A new match replaces the current one.' }}</small>
         </div>
       </div>
-      <div class="board-section-scroll board-section panel-setup" tabindex="0" :aria-label="zh ? '棋盘设置与棋谱' : 'Board setup and replays'">
+      <div class="board-section-scroll board-section panel-setup"
+        @pointerdown.passive="showBoardOptionFeedback" @keydown="showBoardOptionFeedback" tabindex="0" :aria-label="zh ? '棋盘设置与棋谱' : 'Board setup and replays'">
         <div v-if="aiAvailable || onlineAvailable" class="settings-grid-item-wide">
           <label id="board-shape-label" class="field-label">{{ texts.boardShapeLabel }}</label>
           <div id="board-shape" class="language-switcher language-switcher-inline" role="radiogroup" aria-labelledby="board-shape-label">

@@ -2,7 +2,8 @@ import { hitTestBoard, projectBoard, createPathProjector } from './core.js';
 import { PLAYER_COLORS, PLAYER_CONTRAST_COLORS } from './display.js';
 import { buildTopologyTerritoryDisplay } from './topology/TerritoryDisplay.js';
 import { PRESENTATION_TOKENS } from '../../../web/web前端/PresentationTokens.js';
-import { drawBoardDrafting, drawBoardSelection } from '../../../web/web前端/BoardPresentation.js';
+import { drawGridCoordinates } from './board-coordinates.js';
+import { drawBoardDrafting, drawBoardSelection, drawSeamMarkers } from '../../../web/web前端/BoardPresentation.js';
 
 // This adapter deliberately consumes the immutable topology view model rather
 // than reconstructing topology from Canvas pixels.  A point copy is only a
@@ -70,20 +71,6 @@ function drawRing(ctx, point, radius, color) {
   ctx.strokeStyle = color;
   ctx.lineWidth = Math.max(1.5, radius * 0.2);
   ctx.stroke();
-}
-
-function drawArrow(ctx, from, to, color, width) {
-  const dx = to[0] - from[0];
-  const dy = to[1] - from[1];
-  const length = Math.hypot(dx, dy);
-  if (!(length > 0.001)) return;
-  const ux = dx / length;
-  const uy = dy / length;
-  const head = Math.min(9, Math.max(4, width * 3));
-  drawPolyline(ctx, [from, to], color, width, [3, 3]);
-  const left = [to[0] - ux * head - uy * head * 0.55, to[1] - uy * head + ux * head * 0.55];
-  const right = [to[0] - ux * head + uy * head * 0.55, to[1] - uy * head - ux * head * 0.55];
-  drawPolyline(ctx, [left, to, right], color, width);
 }
 
 function playerForState(state) {
@@ -247,23 +234,7 @@ export function drawTopologyBoard(ctx, snapshot, layout, {
     drawPolyline(ctx, [segment.from, segment.to], PRESENTATION_TOKENS.board.stroke, Math.max(1.2, scale * 0.055));
   }
   // 5. Seam arrows make endpoint pairings visible without changing movement.
-  for (const [seamIndex, marker] of projected.seamMarkers.entries()) {
-    const endpointMap = marker.endpointMap ?? [0, 1];
-    for (const offset of [0, 2]) {
-      const a = marker.anchors[offset]?.point, b = marker.anchors[offset + 1]?.point;
-      if (!a || !b) continue;
-      drawPolyline(ctx, [a, b], '#bd9aff', Math.max(1.2, scale * 0.05), [4, 3]);
-      if (typeof ctx.fillText === 'function') {
-        ctx.fillStyle = '#bd9aff'; ctx.font = `${Math.max(10, Math.min(15, scale * 0.25))}px sans-serif`;
-        ctx.fillText(String(seamIndex + 1), (a[0] + b[0]) / 2 + 3, (a[1] + b[1]) / 2 - 3);
-      }
-    }
-    for (let index = 0; index < 2; index += 1) {
-      const from = marker.anchors[index]?.point;
-      const to = marker.anchors[2 + endpointMap[index]]?.point;
-      if (from && to) drawArrow(ctx, from, to, '#bd9aff', Math.max(1, scale * 0.04));
-    }
-  }
+  const seamBounds = drawSeamMarkers(ctx, viewBoard, projected, scale, '#bd9aff');
   // 6. Legal moves are canonical ID-labelled engine results.
   if (display.legalMoves !== false && !snapshot.gameOver) {
     const legal = new Set((snapshot.legalMoves ?? []).map(identifier).filter(Boolean));
@@ -296,6 +267,20 @@ export function drawTopologyBoard(ctx, snapshot, layout, {
     for (const copy of canonicalCopies.get(vertexId) ?? []) {
       drawBoardSelection(ctx, [copy.x, copy.y], Math.max(7, scale * 0.27), { pending });
     }
+  }
+  if (display.coordinates) {
+    const focused = new Set([selected, hint, target].map(identifier).filter(Boolean));
+    const latest = new Set(display.lastMove === false ? [] : marked.map(identifier));
+    const rootIds = new Set(Object.values(roots).flat());
+    const points = projected.pointCopies.map(copy => {
+      const id = copy.canonicalVertexId, focus = focused.has(id);
+      const radius = focus ? Math.max(7, scale * 0.27) + 8
+        : latest.has(id) ? Math.max(7, scale * 0.27) + 2
+        : rootIds.has(id) ? Math.max(6, scale * 0.21) + 2
+        : isNodeState(snapshot.boardStates?.[id]) ? Math.max(3.5, scale * 0.14) + 1 : Math.max(2, scale * 0.075);
+      return { ...copy, radius, focus };
+    });
+    drawGridCoordinates(ctx, points, scale, layout.rect, seamBounds);
   }
   return layout;
 }

@@ -153,6 +153,7 @@ export function createApp(platform, config = {}) {
   }
   let playOptions = normalizePlayOptions(preferences.playOptions), optionsConfigured = Boolean(preferences.playOptions);
   let buttons = [], layout = null, metrics = platform.metrics(), frame = null, startTouch = null;
+  let optionPress = null;
   let baseLayout = null, boardRect = null, zoomFocus = null, view = null;
   let modelTarget = null, modelPage = 0, modelGroup = 'research';
   let analysis = null, analysisProfile = 'minimax-2', analysisResults = [], analysisPosition = null;
@@ -322,7 +323,7 @@ export function createApp(platform, config = {}) {
   const currentView = () => view?.session === session && view.epoch === session.epoch && view.snapshot === session.snapshot && view.scene === scene;
   const inBoard = (x, y) => boardRect && x >= boardRect.x && y >= boardRect.y
     && x <= boardRect.x + boardRect.width && y <= boardRect.y + boardRect.height;
-  function clearBoardView() { selected = null; actionMode = 'move'; zoomFocus = null; startTouch = null; replaySeekDraft = null; }
+  function clearBoardView() { optionPress = null; selected = null; actionMode = 'move'; zoomFocus = null; startTouch = null; replaySeekDraft = null; }
 
   function topologyErrorText(result) {
     const errors = result?.errors ?? result?.setup?.errors ?? topologySetup?.errors ?? [];
@@ -586,7 +587,7 @@ export function createApp(platform, config = {}) {
   function resize() {
     const next = platform.metrics();
     if (['width', 'height', 'dpr', 'top', 'bottom'].some(key => next[key] !== metrics[key])) clearBoardView();
-    closeNumberInput(); orderDrag = null; orderArmed = null; startTouch = null; platform.resetInput?.(); metrics = next;
+    closeNumberInput(); optionPress = null; orderDrag = null; orderArmed = null; startTouch = null; platform.resetInput?.(); metrics = next;
     canvas.width = Math.round(metrics.width * metrics.dpr); canvas.height = Math.round(metrics.height * metrics.dpr);
     redraw();
   }
@@ -640,12 +641,34 @@ export function createApp(platform, config = {}) {
     if (bottom <= top) return null;
     return top === item.y && bottom === item.y + item.height ? item : { ...item, y: top, height: bottom - top, clipped: true };
   }
-  function button(id, title, x, y, w, action, { primary = false, disabled = false, height = 48, font = language === 'en' ? 14 : 16, danger = false } = {}) {
-    const pressed = !disabled && startTouch && !startTouch.moved
+  // The current path is the button outline. The cabin's scroll clip is already active.
+  function drawOptionPress(x, y, width, height) {
+    const reduced = display.presentation.motion === 'reduced';
+    const progress = Math.max(0, (Date.now() - optionPress.started) / (reduced ? 130 : 420));
+    if (progress >= 1) { optionPress = null; return; }
+    const dx = optionPress.x - x, dy = optionPress.y - y;
+    if (dx < 0 || dx > width || dy < 0 || dy > height) { optionPress = null; return; }
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = `rgba(0,0,0,${(reduced ? 0.28 : 0.48) * (1 - progress)})`;
+    if (reduced) {
+      ctx.fillRect(x, y, width, height);
+    } else {
+      const radius = Math.hypot(Math.max(dx, width - dx), Math.max(dy, height - dy));
+      ctx.beginPath();
+      ctx.arc(optionPress.x, optionPress.y, radius * (1 - (1 - progress) ** 2), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    redraw();
+  }
+  function button(id, title, x, y, w, action, { primary = false, disabled = false, option = false, height = 48, font = language === 'en' ? 14 : 16, danger = false } = {}) {
+    const pressed = !option && !disabled && startTouch && !startTouch.moved
       && startTouch.x >= x && startTouch.x <= x + w && startTouch.y >= y && startTouch.y <= y + height;
     const state = PRESENTATION_TOKENS.states[disabled ? 'disabled' : pressed ? 'pressed' : primary ? 'primary' : danger ? 'error' : 'default'];
     rect(x, y, w, height, 6, state.fill);
     ctx.strokeStyle = state.stroke; ctx.lineWidth = primary ? 1.5 : 1; ctx.stroke();
+    if (option && !disabled && optionPress?.id === id && appVisible && !disposed) drawOptionPress(x, y, w, height);
     if (primary && !disabled && display.presentation.decorationLevel !== 'off')
       drawPanelCorners(ctx, x + 2, y + 2, w - 4, height - 4, state.stroke);
     ctx.font = `${font}px sans-serif, Emoji`;
@@ -663,7 +686,7 @@ export function createApp(platform, config = {}) {
     lines.slice(0, 2).forEach((value, index) => text(value, x + w / 2,
       y + height / 2 + (Math.min(2, lines.length) === 2 ? (index - 0.5) * (font + 3) : 0), font,
       state.text, 'center'));
-    const hit = visibleRegion({ id, x, y, width: w, height, action, disabled });
+    const hit = visibleRegion({ id, x, y, width: w, height, action, disabled, option });
     if (hit) buttons.push(hit);
   }
   function slider(id, title, value, min, max, x, y, width, change, disabled = false) {
@@ -686,7 +709,7 @@ export function createApp(platform, config = {}) {
     const left = Math.round(width * 0.65), active = numberEditing?.id === id;
     const toggleId = { 'undo-count': 'undo-enabled', 'clock-duration': 'clock-enabled', 'hint-count': 'hint-enabled' }[id];
     button(toggleId, `${enabled ? '●' : '○'}  ${field.label}`, x, y, left - 8, onToggle,
-      { height: 44, font: 12, primary: enabled, disabled });
+      { height: 44, font: 12, primary: enabled, disabled, option: true });
     button(id, active ? `${numberEditing.text || ' '}│` : String(field.value), x + left, y, width - left,
       onFocus, { height: 44, font: 18, disabled });
     if (active && numberEditing.error) text(numberEditing.error, x + width, y + 47, 10, '#ff938d', 'right');
@@ -713,9 +736,11 @@ export function createApp(platform, config = {}) {
     if (slot === undefined) return drag.original;
     const next = drag.original.filter(p => p !== drag.player); next.splice(slot, 0, drag.player); return next;
   }
-  function seekBar(id, value, max, x, y, width, change, disabled) {
+  function seekBar(id, value, max, x, y, width, change, disabled, coordinate) {
     const shown = replaySeekDraft ?? value, trackWidth = Math.max(1, width - 24);
-    text(`${shown} / ${max}`, x + width / 2, y + 10, 11, THEME.muted, 'center');
+    const showCoordinate = coordinate && shown === value;
+    const caption = showCoordinate ? `${shown} / ${max} · (${coordinate.join(',')})` : `${shown} / ${max}`;
+    text(caption, x + width / 2, y + 10, showCoordinate ? 13 : 11, THEME.muted, 'center');
     rect(x + 12, y + 29, trackWidth, 4, 2, THEME.border);
     const knob = x + 12 + trackWidth * shown / Math.max(1, max);
     rect(knob - 9, y + 22, 18, 18, 9, disabled ? '#4d6788' : THEME.ink);
@@ -748,7 +773,15 @@ export function createApp(platform, config = {}) {
     const middle = y + (metrics.capsuleHeight || 32) / 2;
     button('account-avatar', '', 16, middle - 18, 36, () => openCabin('battle'), { height: 36 });
     drawAvatar(18, middle - 16, 32);
-    text(label('title'), 62, middle, nativeLeft < 220 ? 20 : 23, THEME.ink, 'left', 'bold');
+    const coordinateToggle = scene === 'game' && !cabin && session.snapshot;
+    const toggleWidth = language === 'en' ? 76 : 62;
+    const titleRight = nativeLeft - (coordinateToggle ? toggleWidth + 12 : 6);
+    ctx.font = `bold ${nativeLeft < 220 ? 20 : 23}px sans-serif`;
+    ctx.fillStyle = THEME.ink; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(label('title'), 62, middle, Math.max(1, titleRight - 62));
+    if (coordinateToggle) button('board-coordinates', label(display.coordinates ? 'coordsOn' : 'coordsOff'),
+      nativeLeft - toggleWidth - 5, middle - 20, toggleWidth, () => changeDisplay('coordinates', !display.coordinates),
+      { height: 40, font: 12, primary: display.coordinates });
     if (!onStage) button('home', label('backToBoard'), 16, metrics.top + 8, 96, returnToBoard, { height: 40, font: 14 });
     return metrics.top + (onStage ? 8 : 64);
   }
@@ -976,7 +1009,7 @@ export function createApp(platform, config = {}) {
     }
     if (scene === 'display') {
       drawDisplayOptions(ui, display, {
-        change: (key, value) => { if (session.hidden) return; display = saveDisplay(platform.storage, { ...display, [key]: value }); redraw(); },
+        change: changeDisplay,
         back: () => { if (displayReturn === 'board') openCabin('board'); else { scene = displayReturn; redraw(); } },
         help: () => openReader('rules-essential', 'display'),
       }); return;
@@ -1146,6 +1179,13 @@ export function createApp(platform, config = {}) {
       if (zoomFocus) zoomFocus = layout.focus;
     }
     const zoomAvailable = !topologyBoard && baseLayout.spacing < 44 && !session.saveError;
+    const lesson = session.tutorial && TUTORIAL_LEVELS[session.tutorial.index];
+    const boardToolY = statusTop + (lesson ? 114 : compactReplayTools ? 44 : replaying ? 132 : 86);
+    const boardToolX = compactReplayTools ? (w - 57) / 2 : w - 81;
+    const hasOnlineUndo = isOnline() && !lesson && !replaying && online.room?.settings?.undoEnabled
+      && online.room.actions.length && !undoVoting;
+    const helpX = hasOnlineUndo ? 130 : 24;
+    const helpWidth = w - helpX - 24 - (zoomAvailable || topologyBoard ? 65 : 0);
     const secondaryX = 24, secondaryW = w - 48;
     const ownSide = isOnline() ? online.room?.player : null;
     const roundWidth = 64, scoreGap = 6;
@@ -1182,7 +1222,6 @@ export function createApp(platform, config = {}) {
     let instruction = session.busy ? label('thinking') : snapshot.gameOver
       ? `${label('result')} · ${snapshot.winner === 'DRAW' ? label('draw') : `${playerLabel(snapshot.winner)} ${label('wins')}`}`
       : session.paused ? label('resume') : language === 'en' ? 'Your move' : '轮到你落子';
-    const lesson = session.tutorial && TUTORIAL_LEVELS[session.tutorial.index];
     // Replay retains the full log; only the displayed prefix may identify the last action.
     const lastAction = !lesson && !session.busy ? session.actions[(session.replayIndex ?? session.actions.length) - 1] : null;
     const lastType = { player_move: 'move', player_skip: 'skip', player_resign: 'resign',
@@ -1212,7 +1251,7 @@ export function createApp(platform, config = {}) {
     if (lesson) wrap(session.tutorial.done ? (language === 'zh' ? lesson.successZh : lesson.successEn)
       : session.tutorial.restrictionObserved && lesson.allowedInstructionZh
         ? (language === 'zh' ? lesson.allowedInstructionZh : lesson.allowedInstructionEn)
-        : (language === 'zh' ? lesson.instructionZh : lesson.instructionEn), 24, top + 103, w - 48, 13, THEME.muted, 3);
+        : (language === 'zh' ? lesson.instructionZh : lesson.instructionEn), 24, top + 103, helpWidth, 13, THEME.muted, 3);
     else {
       const error = isOnline() ? online.error || session.error : session.error;
       const clockVisible = session.settings.turnTimerEnabled && session.replayIndex === null && !snapshot.gameOver
@@ -1235,12 +1274,12 @@ export function createApp(platform, config = {}) {
       const botResult = isOnline() && online.room?.lastBotResult?.matchId === online.room?.matchId ? online.room.lastBotResult : null;
       const botNotice = failedRoomBot() ? (language === 'en' ? 'AI could not move. Reconnect to retry.' : 'AI 暂未完成行动，请重新连接重试。')
         : botResult?.fallback ? (language === 'en' ? 'AI used a fallback legal action this turn.' : 'AI 本回合使用了备用合法行动。') : '';
-      if (!compactReplayTools) wrap(error ? errorText(error, t()) : emoteMessage || botNotice || archiveNotice || (replayActionLabel ? `${label('lastAction')} · ${label(replayActionLabel)}` : help), 24, statusTop + (replaying ? 146 : 96), w - 48, compact ? 13 : 14,
+      if (!compactReplayTools) wrap(error ? errorText(error, t()) : emoteMessage || botNotice || archiveNotice || (replayActionLabel ? `${label('lastAction')} · ${label(replayActionLabel)}` : help), helpX, statusTop + (replaying ? 146 : 96), helpWidth, compact ? 13 : 14,
         error ? '#ff938d' : THEME.muted, visibleInspection() ? 2 : 1);
       if ((lastAction || clockVisible) && !error && !visibleInspection() && !replaying) {
         const actionLabel = { move: 'played', skip: 'passed', resign: 'resigned' }[lastType];
         text([actionLabel ? `${label('lastAction')} · ${label(actionLabel)}` : '', clockLabel].filter(Boolean).join(' · '),
-          w / 2, statusTop + 117, 12, THEME.muted, 'center');
+          helpX + helpWidth / 2, statusTop + 117, 12, THEME.muted, 'center');
       }
     }
     if (!lesson && session.replayIndex === null && !snapshot.gameOver && !rankedForfeit) {
@@ -1267,11 +1306,12 @@ export function createApp(platform, config = {}) {
         lastMoves: lesson ? {} : snapshot.latestMoves ?? latestMoveTracker(session.settings, session.actions, snapshot, session.replayIndex ?? session.actions.length),
         effects: visibleInspection()?.effects,
         display: lesson ? { ...display, legalMoves: true, territories: true } : display });
-      button('topology-3d', '3D', boardRect.x + boardRect.width - 50, boardRect.y + 5, 44, openSurface3D, { height: 34, font: 12 });
+      button('topology-3d', '3D', boardToolX, boardToolY, 57, openSurface3D, { height: 34, font: 12 });
     } else {
       if (zoomFocus) { ctx.save(); ctx.beginPath(); ctx.rect(boardRect.x, boardRect.y, boardRect.width, boardRect.height); ctx.clip(); }
       drawBoard(ctx, snapshot, layout, { selected, hint: session.hintPoint, target: session.tutorial?.done ? null : target, blocked,
         lastMoves: lesson ? {} : latestMoveTracker(session.settings, session.actions, snapshot, session.replayIndex ?? session.actions.length), effects: visibleInspection()?.effects,
+        labelBounds: zoomFocus ? boardRect : { x: 5, y: boardRect.y - 4, width: w - 10, height: footer - boardRect.y + 2 },
         display: lesson ? { ...display, legalMoves: true, territories: true } : display });
       if (zoomFocus) { ctx.restore(); ctx.strokeStyle = THEME.border; ctx.lineWidth = 1; ctx.strokeRect(boardRect.x, boardRect.y, boardRect.width, boardRect.height); }
     }
@@ -1283,7 +1323,10 @@ export function createApp(platform, config = {}) {
       button('save-retry', label('retrySave'), 24, footer + (replaying ? 106 : 54), session.replayIndex !== null ? boxW : w - 48, () => { session.save(); redraw(); });
     }
     if (session.replayIndex !== null) {
-      drawReplayTransport(ui, { cursor: session.replayIndex, total: session.actions.length, busy: session.busy,
+      // Below the height of a grid label, show the move's chart coordinate in the timeline.
+      const coordinate = topologyBoard && display.coordinates && layout.scale < 12 && lastType === 'move'
+        ? layout.copiesByCanonicalVertex.get(lastAction.vertexId ?? lastAction.point)?.[0]?.coordinate : null;
+      drawReplayTransport(ui, { cursor: session.replayIndex, total: session.actions.length, busy: session.busy, coordinate,
         playing: session.replayPlaying, interval: session.replayInterval }, {
         seek: cursor => { selected = null; session.pause(); void session.replay(cursor); },
         toggle: () => session.replayPlaying ? session.pause() : session.startReplayPlayback(),
@@ -1368,13 +1411,12 @@ export function createApp(platform, config = {}) {
         }
       }
     }
-    if (isOnline() && !lesson && !replaying && online.room?.settings?.undoEnabled
-      && online.room.actions.length && !undoVoting)
+    if (hasOnlineUndo)
       button('undo', `${label('undo')} · ${Math.max(0, online.room.settings.undoMaxCount - (online.room.undo?.usedCount || 0))}`,
-        24, boardRect.y - 4, 98, () => online.voteUndo(true),
+        24, boardToolY, 98, () => online.voteUndo(true),
         { height: 36, font: 14, disabled: online.sending || (online.room.undo?.usedCount || 0) >= online.room.settings.undoMaxCount
           || !online.room.actions.some(action => action.type === 'move' && action.player === online.room.player) });
-    if (zoomAvailable) button('board-zoom', label(zoomFocus ? 'overviewShort' : 'zoomShort'), w - 81, boardRect.y - 4, 57,
+    if (zoomAvailable) button('board-zoom', label(zoomFocus ? 'overviewShort' : 'zoomShort'), boardToolX, boardToolY, 57,
       () => {
         const radius = snapshot.gridSize - 1;
         zoomFocus = zoomFocus ? null : selected || session.hintPoint || target || (snapshot.boardShape === 'hexagon'
@@ -1815,6 +1857,11 @@ export function createApp(platform, config = {}) {
     if (isOnline()) session.stopReplayPlayback();
     else session.pause();
   }
+  function changeDisplay(key, value) {
+    if (session.hidden) return;
+    display = saveDisplay(platform.storage, { ...display, [key]: value });
+    redraw();
+  }
   function openDisplay(previous) { pauseForPanel(); displayReturn = previous; scene = 'display'; redraw(); }
   function visibleInspection() {
     return session.replayIndex !== null && inspection?.session === session && inspection.snapshot === session.snapshot
@@ -2242,6 +2289,7 @@ export function createApp(platform, config = {}) {
     }
   }
   platform.touchStart((event) => {
+    optionPress = null;
     const touches = event.touches ?? [];
     const insideSurface = p => surface3dRect && Number.isFinite(p?.clientX) && Number.isFinite(p?.clientY)
       && p.clientX >= surface3dRect.x && p.clientX <= surface3dRect.x + surface3dRect.width
@@ -2272,6 +2320,9 @@ export function createApp(platform, config = {}) {
       cabinEpoch: cabinGeneration, cabin, axis: null,
       editorPan: scene === 'board-editor' && editorZoom > 1 && inBoard(p.clientX, p.clientY) ? { ...editorPan } : null,
       focus: zoomFocus && inBoard(p.clientX, p.clientY) ? [...zoomFocus] : null, layout } : null;
+    if (startTouch && pressed?.option && !pressed.disabled) {
+      optionPress = { id: pressed.id, x: p.clientX, y: p.clientY, started: Date.now() };
+    }
     if (startTouch?.cabin === 'battle' && startTouch.scroll !== null) userInfoControl?.hide();
     if (startTouch && pressed && !pressed.disabled) redraw();
   });
@@ -2303,7 +2354,7 @@ export function createApp(platform, config = {}) {
       }
     }
     const dx = p.clientX - touch.x, dy = p.clientY - touch.y;
-    if (Math.hypot(dx, dy) >= 14) touch.moved = true;
+    if (Math.hypot(dx, dy) >= 14) { touch.moved = true; optionPress = null; }
     if (touch.cabinEpoch !== cabinGeneration) { startTouch = null; return; }
     if (touch.moved && touch.editorPan) {
       const limit = Math.max(boardRect.width, boardRect.height) * editorZoom;
@@ -2346,7 +2397,7 @@ export function createApp(platform, config = {}) {
       && touch.cabinEpoch === cabinGeneration && !touch.disabled && touch.buttonId === buttonAt(p.clientX, p.clientY)?.id
       && Math.hypot(p.clientX - touch.x, p.clientY - touch.y) < 14) tap(p.clientX, p.clientY);
   });
-  platform.touchCancel(() => { orderArmed = null; orderDrag = null; startTouch = null; replaySeekDraft = null; redraw(); });
+  platform.touchCancel(() => { optionPress = null; orderArmed = null; orderDrag = null; startTouch = null; replaySeekDraft = null; redraw(); });
   platform.wheel?.((event) => {
     if (!disposed && appVisible && currentView() && scene === 'topology-3d' && surface3dRect && Number.isFinite(event.deltaY)
       && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
@@ -2361,7 +2412,7 @@ export function createApp(platform, config = {}) {
     const scale = event.deltaMode === 1 ? 20 : event.deltaMode === 2 ? scrollArea.height : 1;
     const next = Math.max(0, Math.min(scrollMax, cabinScroll + event.deltaY * scale));
     closeNumberInput(); orderDrag = null; orderArmed = null; startTouch = null;
-    if (next !== cabinScroll) { cabinScroll = next; redraw(); }
+    if (next !== cabinScroll) { optionPress = null; cabinScroll = next; redraw(); }
   });
   platform.onHide(() => { closeNumberInput(); orderDrag = null; orderArmed = null; platform.resetInput?.(); clearEmote(); clearUserInfoControl(); appVisible = false; contribution.setForeground(false); visibilityGeneration++; profileHideCount++; friendsGeneration++; helpGeneration++; cabinGeneration++; cancelFileTask(); clearBoardView(); isOnline() ? online.background() : session.hide(); });
   platform.onShow((options = {}) => {
